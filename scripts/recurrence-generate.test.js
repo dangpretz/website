@@ -71,6 +71,51 @@ describe('planRecurringOccurrence', () => {
     }), 'create');
   });
 
+  it('skips a second write when the same customer, date, and items already exist', () => {
+    const items = [
+      { sku: '10oz plain', quantity: 48 },
+      { sku: '10oz bbk', quantity: 20 },
+    ];
+    assert.equal(planRecurringOccurrence({
+      recurrenceId: 'other-recurrence',
+      date: DAY,
+      customer: 'Thieve’s Guild',
+      lineItems: items,
+      existingLines: [line({
+        recurrenceId: '',
+        lineItems: [
+          {
+            sku: '10oz bbk',
+            quantity: 20,
+            caseSize: 12,
+            caseCount: 2,
+          },
+          {
+            sku: '10oz plain',
+            quantity: 48,
+            caseSize: 48,
+            caseCount: 1,
+          },
+        ],
+      })],
+      generated: {},
+    }), 'mark');
+  });
+
+  it('still creates when the same customer and date have different quantities', () => {
+    assert.equal(planRecurringOccurrence({
+      recurrenceId: GUILD,
+      date: DAY,
+      customer: "Thieve's Guild",
+      lineItems: [{ sku: '10oz plain', quantity: 96 }],
+      existingLines: [line({
+        recurrenceId: 'manual',
+        lineItems: [{ sku: '10oz plain', quantity: 48 }],
+      })],
+      generated: {},
+    }), 'create');
+  });
+
   it('does not create when a marker is already stored and the line is not', () => {
     const key = `${GUILD}:${DAY}`;
     assert.equal(planRecurringOccurrence({

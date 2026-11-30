@@ -369,29 +369,73 @@ export function mergePlannerDeliveryUpdate(existing, edits) {
   return payload;
 }
 
+function foldCustomer(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+/g, ' ');
+}
+
+/** sku + quantity, order-independent. Case size is not part of the identity. */
+export function orderItemSignature(lineItems) {
+  let items = lineItems;
+  if (typeof lineItems === 'string') {
+    try { items = JSON.parse(lineItems || '[]'); } catch (err) { items = []; }
+  }
+  if (!Array.isArray(items)) return '';
+  return items.map((it) => {
+    const sku = String((it && (it.sku || it.name)) || '').trim().toLowerCase();
+    const qty = Number(it && it.quantity) || 0;
+    if (!sku || qty <= 0) return '';
+    return `${sku}\t${qty}`;
+  }).filter(Boolean).sort().join('|');
+}
+
+/**
+ * Live delivery with the same customer, date, and sku/quantity set.
+ * `ignoreId` is the row being edited, so a save of that row is not a duplicate of itself.
+ */
+export function findSameOrder(existingLines, {
+  customer, date, lineItems, ignoreId,
+} = {}) {
+  const wantItems = orderItemSignature(lineItems);
+  const wantName = foldCustomer(customer);
+  const day = String(date || '').slice(0, 10);
+  if (!wantName || !day || !wantItems) return null;
+  return (Array.isArray(existingLines) ? existingLines : []).find((line) => {
+    if (!line || line._deleted) return false;
+    if (ignoreId && line.deliveryId === ignoreId) return false;
+    if (foldCustomer(line.customer || line.location) !== wantName) return false;
+    if (String(line.date || '').slice(0, 10) !== day) return false;
+    return orderItemSignature(line.lineItems) === wantItems;
+  }) || null;
+}
+
 /**
  * What the standing-order generator should do for one recurrence date.
- * A delivery line already stored for that recurrence and date wins over
- * the `recurrence_generated` marker. The marker is written after the line,
- * so a failed marker write must not cause a second line on the next load.
- * A marker with no line still skips: writing the marker first can leave
- * that hole, which is why the line check is the duplicate guard and the
- * marker is only a backfill.
+ * A delivery already stored for that recurrence and date, or for the same
+ * customer + date + sku/quantity set, wins over the marker. The marker is
+ * written after the line, so a failed marker write must not cause a second
+ * line on the next load.
  *
  * @returns {'create'|'mark'|'skip'}
  */
 export function planRecurringOccurrence({
-  recurrenceId, date, existingLines, generated,
+  recurrenceId, date, existingLines, generated, customer, lineItems,
 }) {
   const id = String(recurrenceId || '');
   const day = String(date || '').slice(0, 10);
   const key = `${id}:${day}`;
   if (!id || !day) return 'skip';
-  const hasLine = (Array.isArray(existingLines) ? existingLines : []).some((line) => {
+  const lines = Array.isArray(existingLines) ? existingLines : [];
+  const hasRecurrenceLine = lines.some((line) => {
     if (!line || line._deleted) return false;
     return String(line.recurrenceId || '') === id
       && String(line.date || '').slice(0, 10) === day;
   });
+  const hasSameOrder = Boolean(findSameOrder(lines, { customer, date: day, lineItems }));
+  const hasLine = hasRecurrenceLine || hasSameOrder;
   const hasMarker = Boolean(generated && generated[key]);
   if (hasLine) return hasMarker ? 'skip' : 'mark';
   if (hasMarker) return 'skip';
