@@ -841,3 +841,43 @@ img { max-width: 100%; height: auto; display: block; border-radius: 0; }
   font: 700 13px/1.4 'Manrope', sans-serif;
   text-decoration: underline;
 }
+
+/* ─── Temporary shop closure (visible through 2026-12-06 Denver) ─── */
+.shop-closure-banner {
+  background: #C41E1E;
+  color: #fff;
+  text-align: center;
+  font: 700 15px/1.45 'Manrope', sans-serif;
+  margin: 0;
+  padding: 12px 5%;
+}
+.shop-closure-notice {
+  font: 700 14px/1.45 'Manrope', sans-serif;
+  color: #C41E1E;
+  margin: 8px 0 0;
+}
+.hero .shop-closure-notice,
+.site-footer .shop-closure-notice,
+.section-dark .shop-closure-notice,
+.cta-red .shop-closure-notice,
+.card-dark .shop-closure-notice {
+  color: #fff;
+}
+.section-dark .card:not(.card-dark) .shop-closure-notice {
+  color: #C41E1E;
+}
+.site-footer .shop-closure-notice {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.faq-item .shop-closure-notice {
+  margin: 0;
+  padding: 0 0 16px;
+}
+.hero .shop-closure-notice {
+  text-align: center;
+  max-width: 720px;
+  margin-left: auto;
+  margin-right: auto;
+}

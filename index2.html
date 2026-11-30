@@ -453,9 +453,23 @@
         width: 100%;
       }
     }
+
+    .shop-closure-banner {
+      background: var(--devils-red);
+      color: var(--cream);
+      text-align: center;
+      font-weight: 700;
+      padding: 12px 16px;
+    }
+    section p.shop-closure-notice {
+      color: var(--mustard);
+      font-weight: 600;
+      margin-top: 0.75rem;
+    }
   </style>
 </head>
 <body>
+<p class="shop-closure-banner" role="status">Shop closed Mon Nov 30 – Sun Dec 6. Wholesale orders are still being taken.</p>
   <!-- Floating pretzel decorations -->
   <span class="floating-pretzel" aria-hidden="true">🥨</span>
   <span class="floating-pretzel" aria-hidden="true">🥨</span>
@@ -487,6 +501,7 @@
     <section id="hours">
       <span class="section-label">Store Hours</span>
       <h2>Friday–Sunday 11am–8pm</h2>
+      <p class="shop-closure-notice">Shop closed Mon Nov 30 – Sun Dec 6. Wholesale orders are still being taken.</p>
       <div class="hours-grid">
         <div class="hours-row"><span>Friday - Sunday</span><span>11am - 8pm</span></div>
         <div class="hours-row"><span>Monday - Thursday</span><span>Closed</span></div>
@@ -648,5 +663,6 @@
       locationCard.style.transform = '';
     });
   </script>
+<script type="module" src="/v2/shop-closure.js"></script>
 </body>
 </html>
