@@ -92,6 +92,59 @@ export function orderBfpWorkQueue(items) {
   return priority.concat(rest, done);
 }
 
+/** Delivery dates carried on a day-view card or a pack-list row. */
+function deliveryDatesOf(item) {
+  if (!item || typeof item !== 'object') return [];
+  const dates = [];
+  if (item.date) dates.push(item.date);
+  if (item.deliveryDate) dates.push(item.deliveryDate);
+  if (Array.isArray(item.deliveryDates)) dates.push(...item.deliveryDates);
+  return dates.filter(Boolean);
+}
+
+/**
+ * An unfilled order whose delivery date is before today.
+ * Finished cards stay where they are. Delivered, picked up, and cancelled
+ * orders are not overdue.
+ */
+export function isUnfilledOverdue(item, today) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.bucket === 'done') return false;
+  if (['delivered', 'picked_up', 'cancelled'].includes(item.status)) return false;
+  if (item.deliveryOverdue || item.overdue) return true;
+  if (!today) return false;
+  return deliveryDatesOf(item).some((date) => date < today);
+}
+
+/**
+ * Stable partition: unfilled overdue orders first, then everyone else.
+ * Runs after the Twisted Sugar sort so a late order stays above a standing account.
+ */
+export function sortOverdueFirst(items, today) {
+  const overdue = [];
+  const rest = [];
+  (Array.isArray(items) ? items : []).forEach((item) => {
+    if (isUnfilledOverdue(item, today)) overdue.push(item);
+    else rest.push(item);
+  });
+  return overdue.concat(rest);
+}
+
+/**
+ * Day-view order: overdue unfilled work, then Twisted Sugar, then the rest.
+ * Done cards stay at the end.
+ */
+export function orderDayView(items, today) {
+  return sortOverdueFirst(orderBfpWorkQueue(items), today);
+}
+
+/**
+ * Pack-list order: overdue unfilled orders, then Twisted Sugar, then the rest.
+ */
+export function orderPackList(items, today) {
+  return sortOverdueFirst(sortPriorityCustomersFirst(items), today);
+}
+
 /**
  * Allocation order for one day's BFP capacity (the morning slots).
  *

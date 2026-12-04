@@ -461,7 +461,7 @@ export function createGenerationLock() {
 // Pretzels per baking sheet (tray) — BFP team's natural unit.
 export const TRAY_SIZES = {
   '21oz mammoth pretzel': 2,
-  '10oz mustache': 4,
+  '10oz mustache': 6,
   '10oz plain': 4,
   '10oz bbk': 4,
   '10oz spicy bee': 4,
@@ -474,15 +474,44 @@ export const TRAY_SIZES = {
   '7oz hot dog plain': 9,
   '7oz hot dog bbk': 9,
   '7oz hot dog spicy bee': 9,
-  '4oz twist plain': 12,
-  '4oz twist bbk': 12,
-  '4oz twist spicy bee': 12,
+  '4oz twist plain': 16,
+  '4oz twist bbk': 16,
+  '4oz twist spicy bee': 16,
   'bees bats': 6,
   // 54 bombs per sheet pan (confirmed by FOH May 2026). Sold as 6/order
   // regular or 18/order party, but both pull from the same 54-per-sheet
   // dough inventory.
   'plain bombs': 54,
 };
+
+// Twists and mustache bake at a fixed count. A saved skuConfig tray size
+// (including the old 12 / 4 defaults) must not change the card or the
+// sheet-to-pretzel conversion for these two products.
+const LOCKED_TRAY_SKUS = new Set([
+  '10oz mustache',
+  '4oz twist plain',
+  '4oz twist bbk',
+  '4oz twist spicy bee',
+]);
+
+/**
+ * Pretzels per tray. Twists are 16 and mustache is 6 even when skuConfig
+ * says otherwise. Every other SKU keeps a saved tray size, then TRAY_SIZES.
+ */
+export function resolveTraySize(sku, configured = 0) {
+  if (LOCKED_TRAY_SKUS.has(sku)) return TRAY_SIZES[sku] || 0;
+  const saved = Number(configured) || 0;
+  if (saved > 0) return saved;
+  return TRAY_SIZES[sku] || 0;
+}
+
+/** Tray count for a pretzel quantity. Zero when the SKU has no tray size. */
+export function trayCountFor(pretzels, sku, configured = 0) {
+  const size = resolveTraySize(sku, configured);
+  const qty = Number(pretzels) || 0;
+  if (size <= 0 || qty <= 0) return 0;
+  return Math.ceil(qty / size);
+}
 
 // SKUs that aren't produced in-house (front-of-house pre-made / sourced).
 // Note: `3oz cheese dip` USED to be here but is now tracked production
@@ -668,7 +697,7 @@ export function expandBoxLineItems(lineItems, skuConfig = {}) {
 export function makeSkuMeta(skuConfig = {}) {
   return {
     getBatchSize: (sku) => (skuConfig[sku]?.batchSize > 0 ? skuConfig[sku].batchSize : 0) || BATCH_SIZES[sku] || 0,
-    getTraySize: (sku) => (skuConfig[sku]?.traySize > 0 ? skuConfig[sku].traySize : 0) || TRAY_SIZES[sku] || 0,
+    getTraySize: (sku) => resolveTraySize(sku, skuConfig[sku]?.traySize),
     getCaseSize: (sku) => (skuConfig[sku]?.caseSize > 0 ? skuConfig[sku].caseSize : 0) || CASE_SIZES[sku] || 0,
     isFOH: (sku) => (skuConfig[sku] ? skuConfig[sku].type === 'foh' : FOH_SKUS.has((sku || '').toLowerCase()) || FOH_SKUS.has(sku)),
     isCoating: (sku) => (skuConfig[sku] ? skuConfig[sku].type === 'coating' : BAKE_GROUPS.coating.includes(sku)),
@@ -1051,7 +1080,7 @@ export function getInventoryReport(args) {
     skuAliases, latestInventoryTs, getBatchSize,
     getTraySize: getTraySizeArg,
   } = args;
-  const getTraySize = getTraySizeArg || ((sku) => TRAY_SIZES[sku] || 0);
+  const getTraySize = getTraySizeArg || ((sku) => resolveTraySize(sku));
 
   const inv = getLatestInventory(productionState);
   const cf = { ...inv.coldFerment };
