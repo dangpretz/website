@@ -1532,6 +1532,10 @@
   const BFP_MAX_LEAD        = 3;   // BFP can happen up to N days before delivery
   const SCHEDULE_LOOKAHEAD  = 14;  // days of deliveries the scheduler scans
   const FORECAST_LOOKAHEAD  = 7;   // days the Stock-tab forecast looks ahead
+  // Morning production starts at 8 AM. The week list treats the day as still
+  // open until 5 PM Denver; after that, overdue dips move to the next day
+  // that still has Shape or BFP work so they are not stuck on a finished day.
+  const PRODUCTION_DAY_CLOSE_HOUR = 17;
   // DOUGH_AGE_WARN_DAYS, DOUGH_AGE_FAIL_DAYS imported from shared module.
 
   // ─── STATE ────────────────────────────────────────────────────────────────
@@ -2481,7 +2485,7 @@
       overdue,
       foh:          [...fohSeen],
       unconfigured: [...unconfigured],
-      dips:         indexDipBatches(todayStr),
+      dips:         indexDipBatches(todayStr, today, shapeSchedule, bfpSchedule),
     };
   }
 
@@ -3748,15 +3752,53 @@
     return planned;
   }
 
-  // Forward plan from real today. Today's count matches the dip card
-  // (start-of-day plan). Later dates use the live schedule, the same source
-  // as the card's UPCOMING list, so a batch is not counted on two days.
-  function indexDipBatches(anchorDate) {
+  function denverHour(date) {
+    const raw = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Denver',
+      hour: 'numeric',
+      hour12: false,
+    }).format(date);
+    const hour = Number(raw);
+    if (!Number.isFinite(hour)) return 0;
+    return hour === 24 ? 0 : hour;
+  }
+
+  // Where the week list should show overdue dip batches. Day cards are
+  // unchanged (they still re-plan from the day you open). Before 5 PM Denver
+  // the batches stay on today. After that they move to the next day that
+  // still has Shape or BFP work, so a finished evening does not hide them.
+  function overdueDipLandingDate(anchorDate, now, shapeSchedule, bfpSchedule) {
+    const stillOpen = denverHour(now) < PRODUCTION_DAY_CLOSE_HOUR;
+    if (stillOpen) return anchorDate;
+    const hasWork = (ds) => {
+      const shapeN = (shapeSchedule[ds] || []).reduce((s, x) => s + (Number(x.batches) || 0), 0);
+      const bfpN = (bfpSchedule[ds] || []).reduce((s, x) => s + (Number(x.batches) || 0), 0);
+      return shapeN > 0.01 || bfpN > 0.01;
+    };
+    for (let i = 1; i <= 7; i++) {
+      const ds = toDateStr(addDays(parseDate(anchorDate), i));
+      if (hasWork(ds)) return ds;
+    }
+    return toDateStr(addDays(parseDate(anchorDate), 1));
+  }
+
+  // Week-list counts from real today. On-time batches stay on the day
+  // scheduleDip assigned. Overdue batches are shown on the landing day
+  // above instead of on a production day that has already closed.
+  // Day cards do not read this map.
+  function indexDipBatches(anchorDate, now, shapeSchedule, bfpSchedule) {
     const report = getInventoryReportLocal();
     const byDate = {};
+    const landing = overdueDipLandingDate(anchorDate, now || new Date(), shapeSchedule || {}, bfpSchedule || {});
     const ensure = (ds) => {
       if (!byDate[ds]) byDate[ds] = { batches: 0, overdue: false, made: 0 };
       return byDate[ds];
+    };
+    const place = (ds, count, overdue) => {
+      if (!(count > 0)) return;
+      const row = ensure(ds);
+      row.batches += count;
+      row.overdue = row.overdue || !!overdue;
     };
     const madeOn = (ds) => {
       const doneList = (productionState[ds] || {}).cheeseDone || [];
@@ -3770,17 +3812,15 @@
       const { sched, planSched, todayMadeUnits, todayMadeBatches } = planned;
       const dayBatches = planSched.batches.filter(b => b.date === anchorDate);
       if (dayBatches.length) {
-        const row = ensure(anchorDate);
-        row.batches += dayBatches.length;
-        row.overdue = row.overdue || dayBatches.some(b => b.overdue);
+        const overdueCount = dayBatches.filter(b => b.overdue).length;
+        const onTimeCount = dayBatches.length - overdueCount;
+        place(anchorDate, onTimeCount, false);
+        place(overdueCount ? landing : anchorDate, overdueCount, true);
       } else if (todayMadeUnits > 0.01) {
-        const row = ensure(anchorDate);
-        row.batches += Math.max(1, todayMadeBatches);
+        place(anchorDate, Math.max(1, todayMadeBatches), false);
       }
       sched.batches.filter(b => b.date > anchorDate).forEach((b) => {
-        const row = ensure(b.date);
-        row.batches += 1;
-        row.overdue = row.overdue || !!b.overdue;
+        place(b.date, 1, !!b.overdue);
       });
     });
     Object.keys(byDate).forEach((ds) => { byDate[ds].made = madeOn(ds); });
@@ -4875,9 +4915,12 @@
         else if (made + 0.01 >= total) status = 'done';
         else status = 'partial';
       }
-      let icon = statusIcon(status);
-      if (total > 0 && status !== 'done' && info.overdue) icon = '🚨';
       const label = t('dips_tab');
+      if (total > 0 && status !== 'done' && info.overdue) {
+        const word = appLang === 'es' ? 'atrasado' : 'overdue';
+        return `🚨 ${label}: ${fmtBatches(total)} (${word})`;
+      }
+      const icon = statusIcon(status);
       return total > 0 ? `${icon} ${label}: ${fmtBatches(total)}` : `${icon} ${label}`;
     };
     let html = '';
