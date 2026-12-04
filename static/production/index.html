@@ -3812,10 +3812,11 @@
       const { sched, planSched, todayMadeUnits, todayMadeBatches } = planned;
       const dayBatches = planSched.batches.filter(b => b.date === anchorDate);
       if (dayBatches.length) {
-        const overdueCount = dayBatches.filter(b => b.overdue).length;
-        const onTimeCount = dayBatches.length - overdueCount;
-        place(anchorDate, onTimeCount, false);
-        place(overdueCount ? landing : anchorDate, overdueCount, true);
+        // The day card is one group: any overdue batch makes the whole
+        // "Make N batches" card overdue. Move that whole group, not only
+        // the batches whose own flag is set.
+        const overdue = dayBatches.some(b => b.overdue);
+        place(overdue ? landing : anchorDate, dayBatches.length, overdue);
       } else if (todayMadeUnits > 0.01) {
         place(anchorDate, Math.max(1, todayMadeBatches), false);
       }
