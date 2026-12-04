@@ -1356,8 +1356,8 @@
     resolveDeliveries, resolveProductionLogs,
     getInventoryReport, attributeDeliveryCoverage,
     scheduleCheese, scheduleDip, dipDeferTo,
-    isShapeOnlyDelivery, isDiscontinuedDipSku, isDiscontinuedPretzelSku, unmappedDipSkus, SKU_NAMES_ES,
-  } from '../../scripts/inventory.js?v=2026-11-27-fallback-32-12';
+    isShapeOnlyDelivery, dipIsOrderDriven, isDiscontinuedDipSku, isDiscontinuedPretzelSku, unmappedDipSkus, SKU_NAMES_ES,
+  } from '../../scripts/inventory.js?v=2026-12-04-walkin-off';
   import {
     itemHasPriorityCustomer,
     orderBfpAllocation,
@@ -3862,6 +3862,12 @@
     const planned = planDipSchedule(dipSku, dateStr, report);
     if (!planned) return '';
     const { cfg, dailyAvg, sched, planSched, todayMadeUnits, todayMadeBatches } = planned;
+
+    // Hot ranch, house mustard and sweet cream are order-driven while walk-in
+    // demand is off. With no order batch, nothing made today and nothing
+    // upcoming, they get no card (not even a "stocked" one).
+    if (dipIsOrderDriven(dipSku) && !sched.batches.length && !planSched.batches.length
+      && !(todayMadeUnits > 0.01)) return '';
 
     const dayBatches = planSched.batches.filter(b => b.date === dateStr);
     const coverSeen = new Set();
