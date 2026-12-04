@@ -1365,6 +1365,9 @@
     priorityBadgeText,
     sortPriorityCustomersFirst,
   } from '../../scripts/priority-customers.js?v=2026-11-23-ts-priority';
+  import {
+    agedUnusedPretzels, bfpTakeFromDough, placeLeftoverDough,
+  } from '../../scripts/bfp-schedule.js?v=2026-12-04-partial-dough';
 
   // Shape-only catering + box expansion. ENABLED BY DEFAULT — catering
   // boxes (Catering: ...) and FOH Placeholder deliveries skip BFP and
@@ -2187,7 +2190,8 @@
     // deliveries, not just today's BFP work. The previous "subtract shape_done from
     // shape demand, subtract bfp_done from bfp demand" treated the two flows as
     // parallel when they're actually sequential (shape→bfp→frozen→delivered).
-    const latestInv = getEffectiveInventory();
+    const inventoryReport = getInventoryReportLocal();
+    const latestInv = inventoryReport.effective;
 
     // Frozen runs first: finished pretzels in freezer satisfy BOTH shape and BFP
     // demand (they're already shaped AND baked).
@@ -2339,11 +2343,16 @@
         ? SCHEDULE_LOOKAHEAD + SHAPE_MAX_LEAD
         : SCHEDULE_LOOKAHEAD + BFP_MAX_LEAD;
 
-      // Per-SKU dough balance, tracked across days for BFP scheduling
+      // Per-SKU dough balance, tracked across days for BFP scheduling.
+      // doughIn is everything that entered the balance (on-hand plus planned
+      // shape). Consumed = doughIn − what's left, which is what aged-dough
+      // FIFO subtracts before a leftover card.
       const doughBalance = {};
+      const doughIn = {};
       if (type === 'bfp' && ctx) {
         Object.entries(ctx.initialDough || {}).forEach(([sku, n]) => {
           doughBalance[sku] = Number(n) || 0;
+          doughIn[sku] = Number(n) || 0;
         });
       }
 
@@ -2370,7 +2379,9 @@
           (ctx.shapeSchedule[yestStr] || []).forEach(item => {
             const bs = getBatchSize(item.sku);
             if (!bs) return;
-            doughBalance[item.sku] = (doughBalance[item.sku] || 0) + (item.batches * bs);
+            const added = item.batches * bs;
+            doughBalance[item.sku] = (doughBalance[item.sku] || 0) + added;
+            doughIn[item.sku] = (doughIn[item.sku] || 0) + added;
           });
         }
 
@@ -2415,8 +2426,14 @@
           // deadline beats the dough model (the decrement below is floored).
           if (type === 'bfp' && ctx && !a.isOverdue && !a.morningPriority) {
             const bs = getBatchSize(a.sku);
-            const doughBatches = bs > 0 ? Math.floor((doughBalance[a.sku] || 0) / bs) : 0;
-            take = Math.min(take, doughBatches);
+            // Under one batch, bfpTakeFromDough keeps whole trays instead of
+            // Math.floor dropping the dough to zero cards.
+            take = bfpTakeFromDough({
+              doughPretzels: doughBalance[a.sku] || 0,
+              batchSize: bs,
+              traySize: getTraySize(a.sku),
+              demandBatches: take,
+            });
             if (take <= 0) continue; // no dough — defer this item to a later day
           }
 
@@ -2468,6 +2485,75 @@
           sched[dayStr] = type === 'bfp' ? sortPriorityCustomersFirst(dayItems) : dayItems;
         }
       }
+
+      // Aged dough that no order will use. Bake it on the next day that
+      // still has room under the cap, as its own card.
+      if (type === 'bfp' && ctx && ctx.doughQueue) {
+        const days = [];
+        for (let i = 0; i < lookahead; i++) {
+          const dayStr = toDateStr(addDays(today, i));
+          const workers = getWorkers(type, dayStr);
+          const capacity = workers * BATCHES_PER_WORKER;
+          const madeOnDay = ((productionState[dayStr] || {}).bfpDone || [])
+            .reduce((s, c) => s + (Number(c.batches) || 0), 0);
+          const budget = Math.max(0, capacity - madeOnDay);
+          const used = (sched[dayStr] || []).reduce((s, it) => s + (Number(it.batches) || 0), 0);
+          days.push({
+            date: dayStr,
+            capacity: budget,
+            usedBatches: used,
+            skus: (sched[dayStr] || []).map((it) => it.sku),
+          });
+        }
+        const skuSet = new Set([
+          ...Object.keys(ctx.initialDough || {}),
+          ...Object.keys(doughBalance),
+        ]);
+        skuSet.forEach((sku) => {
+          if (DIP_CONFIG[sku] || isFOH(sku) || isDiscontinuedPretzelSku(sku)) return;
+          const bs = getBatchSize(sku);
+          if (!bs) return;
+          const unused = Math.max(0, doughBalance[sku] || 0);
+          const consumed = Math.max(0, (doughIn[sku] || 0) - unused);
+          const aged = agedUnusedPretzels({
+            queue: ctx.doughQueue[sku] || [],
+            consumedPretzels: consumed,
+            warnDays: ctx.warnDays,
+            now: ctx.now,
+          });
+          const pretzels = Math.min(unused, aged);
+          if (pretzels <= 0) return;
+          placeLeftoverDough({
+            days,
+            sku,
+            pretzels,
+            batchSize: bs,
+            traySize: getTraySize(sku),
+          }).forEach((card) => {
+            if (!sched[card.date]) sched[card.date] = [];
+            sched[card.date].push({
+              sku,
+              batches: card.batches,
+              deliveryDates: [],
+              urgent: false,
+              overloaded: false,
+              isOverdue: false,
+              morningPriority: false,
+              deferredTo: null,
+              orders: card.orders,
+              leftover: true,
+            });
+            const day = days.find((d) => d.date === card.date);
+            if (day) {
+              day.usedBatches += card.batches;
+              day.skus.push(sku);
+            }
+          });
+        });
+        Object.keys(sched).forEach((dayStr) => {
+          sched[dayStr] = sortPriorityCustomersFirst(sched[dayStr]);
+        });
+      }
       return sched;
     }
 
@@ -2477,6 +2563,9 @@
     const bfpSchedule   = schedulePool(bfpPool,   'bfp', {
       shapeSchedule,
       initialDough: { ...latestInv.coldFerment },
+      doughQueue: inventoryReport.doughQueue || {},
+      warnDays: DOUGH_AGE_WARN_DAYS,
+      now: today.getTime(),
     });
 
     return {
@@ -2995,11 +3084,13 @@
     const fullInv  = getEffectiveInventory();
     const dough    = fullInv.coldFerment[d.sku] || 0;
     const frozen   = fullInv.frozen[d.sku]      || 0;
-    const delivStr = d.deliveryDates.length > 0
-      ? d.deliveryDates.map(ds => `${fmtDay(parseDate(ds))} ${fmtShort(parseDate(ds))}`).join(' + ')
-      : t('logged_today');
+    const delivStr = d.leftover
+      ? 'leftover dough'
+      : (d.deliveryDates.length > 0
+        ? d.deliveryDates.map(ds => `${fmtDay(parseDate(ds))} ${fmtShort(parseDate(ds))}`).join(' + ')
+        : t('logged_today'));
     const orderNames = isBFP ? sortPriorityCustomersFirst([...(d.orders || [])]) : (d.orders || []);
-    const custStr  = orderNames.map(esc).join(' · ');
+    const custStr  = d.leftover ? '' : orderNames.map(esc).join(' · ');
 
     // Status indicator (re-used for save state). Epsilon tolerance: anything
     // within half a pretzel of the target is FP noise from chained operations.
@@ -3772,7 +3863,9 @@
     if (stillOpen) return anchorDate;
     const hasWork = (ds) => {
       const shapeN = (shapeSchedule[ds] || []).reduce((s, x) => s + (Number(x.batches) || 0), 0);
-      const bfpN = (bfpSchedule[ds] || []).reduce((s, x) => s + (Number(x.batches) || 0), 0);
+      const bfpN = (bfpSchedule[ds] || []).reduce((s, x) => (
+        s + (x.leftover ? 0 : (Number(x.batches) || 0))
+      ), 0);
       return shapeN > 0.01 || bfpN > 0.01;
     };
     for (let i = 1; i <= 7; i++) {
