@@ -744,6 +744,17 @@
       font: 600 11px 'Manrope', sans-serif; color: #6b3a06;
       background: #fef3d6; padding: 2px 8px; border-radius: 10px;
     }
+    .note-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .note-chip, .make-first-badge {
+      display: inline-block;
+      font: 700 11px 'Manrope', sans-serif;
+      padding: 3px 8px; border-radius: 10px;
+      max-width: 100%;
+    }
+    .note-chip { background: #fffbeb; color: #92400e; border: 1px solid #fcd34d; }
+    .note-chip-first { background: #fff7ed; border-color: #fdba74; }
+    .note-chip-label { font-weight: 800; margin-right: 4px; }
+    .make-first-badge { background: #9a3412; color: #fff; }
     .wcard-prior-note {
       font: 600 12px 'Manrope', sans-serif;
       color: #2a7a2a;
@@ -1365,6 +1376,9 @@
     priorityBadgeText,
     sortPriorityCustomersFirst,
   } from '../../scripts/priority-customers.js?v=2026-11-23-ts-priority';
+  import {
+    mergePlannerNotes, renderPlannerNoteChips, sortMakeFirst,
+  } from '../../scripts/planner-notes.js?v=2026-12-04-planner-notes';
 
   // Shape-only catering + box expansion. ENABLED BY DEFAULT — catering
   // boxes (Catering: ...) and FOH Placeholder deliveries skip BFP and
@@ -1615,6 +1629,8 @@
       over:           ({n}) => `🔴 +${n} over`,
       for_delivery:   ({date}) => `For ${date}`,
       logged_today:   'Logged today',
+      note_label:     'Note',
+      make_first:     'Make first',
       // Inventory
       dough_label:    'dough',
       frozen_label:   'frozen',
@@ -1777,6 +1793,8 @@
       over:           ({n}) => `🔴 +${n} de más`,
       for_delivery:   ({date}) => `Para entrega del ${date}`,
       logged_today:   'Registrado hoy',
+      note_label:     'Nota',
+      make_first:     'Hacer primero',
       dough_label:    'masa',
       frozen_label:   'congelado',
       tray_of:        ({n}) => `bandeja de ${n}`,
@@ -2140,12 +2158,13 @@
             // indexDipBatches attaches them as schedule.dips for the week
             // list and the dips section. Don't run them through this pool.
             if (DIP_CONFIG[key]) return;
-            if (!skuMap[key]) skuMap[key] = { shapePretzels: 0, bfpPretzels: 0, orders: [] };
+            if (!skuMap[key]) skuMap[key] = { shapePretzels: 0, bfpPretzels: 0, orders: [], notes: [] };
             const q = Number(quantity) || 0;
             skuMap[key].shapePretzels += q;
             if (!isShapeOnly) skuMap[key].bfpPretzels += q;
             const cust = delivery.customer || delivery.location || '?';
             if (!skuMap[key].orders.includes(cust)) skuMap[key].orders.push(cust);
+            skuMap[key].notes = mergePlannerNotes(skuMap[key].notes, delivery.deliveryNote);
           });
         });
 
@@ -2159,7 +2178,7 @@
         // — we shape the dough but skip BFP since FOH bakes fresh.
         bySkuItems[sku].push({
           sku, pretzels: data.shapePretzels, deliveryDate: delivDate,
-          orders: data.orders,
+          orders: data.orders, notes: data.notes || [],
           shapeWindow: { start: toDateStr(addDays(dd, -SHAPE_MAX_LEAD)), end: toDateStr(addDays(dd, -SHAPE_MIN_LEAD)) },
           bfpWindow:   { start: toDateStr(addDays(dd, -BFP_MAX_LEAD)),   end: toDateStr(addDays(dd, -BFP_MIN_LEAD))   },
           shapeLeftP: data.shapePretzels, // remaining pretzel demand for shape
@@ -2286,7 +2305,7 @@
         shapePool.push({
           sku: item.sku, left: item.shapeLeft, deliveryDate: item.deliveryDate,
           window: dfr.window,
-          orders: item.orders, pretzels: item.pretzels,
+          orders: item.orders, notes: item.notes || [], pretzels: item.pretzels,
           isOverdue: dfr.closed,
           morningPriority: dfr.morningPriority,
           deferredTo: dfr.deferredTo,
@@ -2301,7 +2320,7 @@
         bfpPool.push({
           sku: item.sku, left: item.bfpLeft, deliveryDate: item.deliveryDate,
           window: dfr.window,
-          orders: item.orders, pretzels: item.pretzels,
+          orders: item.orders, notes: item.notes || [], pretzels: item.pretzels,
           isOverdue: dfr.closed,
           morningPriority: dfr.morningPriority,
           deferredTo: dfr.deferredTo,
@@ -2444,7 +2463,10 @@
               existing.deferredTo = a.deferredTo;
             }
             a.orders.forEach(o => { if (!existing.orders.includes(o)) existing.orders.push(o); });
+            existing.notes = mergePlannerNotes(existing.notes, a.notes);
+            existing.makeFirst = existing.notes.some((note) => note.makeFirst);
           } else {
+            const notes = mergePlannerNotes(a.notes);
             dayItems.push({
               sku: a.sku, batches: take,
               deliveryDates: [a.deliveryDate],
@@ -2454,6 +2476,8 @@
               morningPriority: !!a.morningPriority,
               deferredTo: a.deferredTo || null,
               orders: [...a.orders],
+              notes,
+              makeFirst: notes.some((note) => note.makeFirst),
             });
           }
           cap -= take;
@@ -2465,7 +2489,8 @@
           it.deliveryDates.sort((a, b) => a.localeCompare(b));
         });
         if (dayItems.length > 0) {
-          sched[dayStr] = type === 'bfp' ? sortPriorityCustomersFirst(dayItems) : dayItems;
+          const rankedDay = type === 'bfp' ? sortPriorityCustomersFirst(dayItems) : dayItems;
+          sched[dayStr] = sortMakeFirst(rankedDay);
         }
       }
       return sched;
@@ -2904,7 +2929,8 @@
       const bd = b.deliveryDates[0] || '9999';
       return ad.localeCompare(bd);
     });
-    return type === 'bfp' ? orderBfpWorkQueue(ordered) : ordered;
+    const queued = type === 'bfp' ? orderBfpWorkQueue(ordered) : ordered;
+    return sortMakeFirst(queued);
   }
 
   // SKU card — compact "Listo" variant when complete (collapsed if not expanded).
@@ -2947,9 +2973,12 @@
     if (d.bucket === 'done' && !expandedDoneCards.has(d.sku)) {
       const stripeStyle = `--wcard-stripe:${stripe}`;
       const summaryKey = useTrays ? 'done_summary_trays' : 'done_summary';
+      const compactNotes = renderPlannerNoteChips(d.notes, {
+        note: t('note_label'), makeFirst: t('make_first'),
+      }, esc);
       return `<div class="wcard wcard-compact status-done" style="${stripeStyle}" data-expand-sku="${esc(d.sku)}">
         <span class="wcard-check">✅</span>
-        <span class="wcard-compact-text"><strong>${esc(skuDisplayName(d.sku))}</strong> · ${t(summaryKey, { n: dispMade, total: dispTotal, p: madeP })}</span>
+        <span class="wcard-compact-text"><strong>${esc(skuDisplayName(d.sku))}</strong> · ${t(summaryKey, { n: dispMade, total: dispTotal, p: madeP })}${compactNotes ? `<span class="note-chips">${compactNotes}</span>` : ''}</span>
         <span class="wcard-expand-hint">↓</span>
       </div>`;
     }
@@ -2988,6 +3017,10 @@
 
     // Cheese chip for BBK SKUs
     const cheeseChip = isCoating(d.sku) ? `<div class="wcard-cheese">${t('cheese_chip')}</div>` : '';
+    const noteChips = renderPlannerNoteChips(d.notes, {
+      note: t('note_label'), makeFirst: t('make_first'),
+    }, esc);
+    const noteChipsHtml = noteChips ? `<div class="note-chips">${noteChips}</div>` : '';
 
     // Detail panel content — use effective inventory so the displayed dough/frozen
     // reflects today's shape & BFP work and any confirmed deliveries since the
@@ -3074,6 +3107,7 @@
           const explicitCs = Number(it.caseSize)  || 0;
           const explicitCc = Number(it.caseCount) || 0;
           const hasExplicitCases = explicitCs > 0 && explicitCc > 0;
+          const notes = mergePlannerNotes(deliv.deliveryNote);
           packs.push({
             deliveryId: deliv.deliveryId || '',
             customer: deliv.customer || deliv.location || '?',
@@ -3081,13 +3115,15 @@
             caseSize: hasExplicitCases ? explicitCs : 0,
             caseCount: hasExplicitCases ? explicitCc : 0,
             qty,
+            notes,
+            makeFirst: notes.some((note) => note.makeFirst),
           });
         });
       });
       // Date then customer, then priority customers (Twisted Sugar) move to
       // the top of the package queue without reshuffling either group.
       packs.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.customer.localeCompare(b.customer));
-      const orderedPacks = sortPriorityCustomersFirst(packs);
+      const orderedPacks = sortMakeFirst(sortPriorityCustomersFirst(packs));
       if (orderedPacks.length > 0) {
         const items = orderedPacks.map((p) => {
           const dateLbl = p.date ? `${fmtDay(parseDate(p.date))} ${fmtShort(parseDate(p.date))}` : '';
@@ -3125,10 +3161,15 @@
           const liCls = allPacked ? 'all-packed' : '';
           const packBadge = priorityBadgeText(p, appLang);
           const packBadgeHtml = packBadge ? `<span class="priority-badge">${esc(packBadge)}</span>` : '';
+          const packNotes = renderPlannerNoteChips(p.notes, {
+            note: t('note_label'), makeFirst: t('make_first'),
+          }, esc);
+          const packNotesHtml = packNotes ? `<span class="note-chips">${packNotes}</span>` : '';
           return `<li class="${liCls}">
             <span class="pack-count">${esc(countLbl)}</span>
             <span class="pack-cust">${esc(p.customer)}</span>
             ${packBadgeHtml}
+            ${packNotesHtml}
             <span class="pack-date">${esc(dateLbl)}</span>
             ${slotsHtml}
           </li>`;
@@ -3175,6 +3216,7 @@
         <div>
           <div class="wcard-name">${esc(skuDisplayName(d.sku))}</div>
           ${cheeseChip}
+          ${noteChipsHtml}
         </div>
         <span class="wcard-pill ${d.bucket}">${pillIcon}${t(pillKey)}</span>
       </div>
