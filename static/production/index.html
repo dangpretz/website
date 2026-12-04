@@ -203,6 +203,13 @@
     .team-name { font-family: 'Paytone One', sans-serif; font-size: 19px; color: var(--dark); line-height: 1.2; }
     .team-date { font: 400 13px 'Manrope', sans-serif; color: var(--gray-4); margin-top: 3px; }
     .team-body { padding: 14px 16px; }
+    /* Dip cards reused under Shape/BFP. On the dark worker page the section
+       is its own white card; inside a team card it is just a separator. */
+    .dips-section { margin-top: 18px; }
+    .team-body > .dips-section {
+      padding-top: 16px;
+      border-top: 2px solid var(--gray-1);
+    }
 
     /* ── Status badge ──────────────────────────── */
     .status-badge {
@@ -1539,7 +1546,7 @@
   let packedCases     = {}; // {deliveryId: {sku: {caseIndex: {packed, ts}}}} — from case_packed log entries
   let deferrals       = {}; // {`${team}|${sku}|${deliveryDate}`: 'YYYY-MM-DD'|''} — from defer log entries ('' = cleared)
   let latestInventoryTs = null; // ISO timestamp of latest inventory snapshot
-  let schedule        = { shape: {}, bfp: {}, overdue: [], foh: [], unconfigured: [] };
+  let schedule        = { shape: {}, bfp: {}, overdue: [], foh: [], unconfigured: [], dips: {} };
   let currentDate     = new Date();
   let viewMode        = 'day';
 
@@ -2090,10 +2097,12 @@
    *   bfp: Object<string, Array<Object>>,
    *   overdue: Array<{team: string, sku: string, batches: number, windowEnd: string, deliveryDate: string}>,
    *   foh: Array<string>,
-   *   unconfigured: Array<string>
+   *   unconfigured: Array<string>,
+   *   dips: Object<string, {batches: number, overdue: boolean, made: number}>
    * }}
    */
   function buildOptimalSchedule() {
+    dipPlanCache = new Map();
     const today    = new Date();
     const todayStr = toDateStr(today);
 
@@ -2123,7 +2132,10 @@
             if (isFOH(key)) { fohSeen.add(key); return; }
             if (isDiscontinuedDipSku(key)) return; // honey mustard — do not schedule
             if (isDiscontinuedPretzelSku(key)) return; // bootlegger — do not schedule
-            if (DIP_CONFIG[key]) return; // dips have their own pipeline (Dips tab); shape/BFP teams don't make them
+            // Dips are not shape/BFP pretzels. scheduleDip plans the batches;
+            // indexDipBatches attaches them as schedule.dips for the week
+            // list and the dips section. Don't run them through this pool.
+            if (DIP_CONFIG[key]) return;
             if (!skuMap[key]) skuMap[key] = { shapePretzels: 0, bfpPretzels: 0, orders: [] };
             const q = Number(quantity) || 0;
             skuMap[key].shapePretzels += q;
@@ -2469,6 +2481,7 @@
       overdue,
       foh:          [...fohSeen],
       unconfigured: [...unconfigured],
+      dips:         indexDipBatches(todayStr),
     };
   }
 
@@ -2759,6 +2772,7 @@
         ${spareHint}
         ${fohHtml}
         ${extraBtnHtml}
+        ${renderDipsSection(dateStr, { plain: true })}
       </div>
     </div>`;
   }
@@ -3222,7 +3236,9 @@
       </div>` : '';
 
     const allDone = items.length > 0 && items.every((d) => d.bucket === 'done');
-    const celebrate = allDone ? `
+    // Pretzel cards can all be done while cheese is still overdue. Don't
+    // tell the crew to close the app until today's dip batches are done too.
+    const celebrate = allDone && !dipsOutstanding(dateStr) ? `
       <div class="celebrate-banner">
         <div class="celebrate-banner-title">${t('celebrate_title')}</div>
         <div class="celebrate-banner-sub">${t('celebrate_sub')}</div>
@@ -3241,7 +3257,7 @@
       ? `<a href="../shape-ingredients/index.html" target="_blank" rel="noopener" class="ingredient-log-link">${appLang === 'es' ? 'Ver historial de ingredientes →' : 'View ingredient log →'}</a>`
       : '';
 
-    return ingredientLogLinkHtml + meterHtml + celebrate + sectionsHtml + extraBtn;
+    return ingredientLogLinkHtml + meterHtml + celebrate + sectionsHtml + extraBtn + renderDipsSection(dateStr);
   }
 
   // ─── RENDER DAY VIEW ──────────────────────────────────────────────────────
@@ -3274,16 +3290,18 @@
     const teamHas = type === 'shape' ? hasShape : hasBfp;
 
     if (userRole !== 'manager') {
-      // Worker views — keep existing "nothing today" behaviour when their team has no work
+      const dipsHtml = renderDipsSection(dateStr);
+      // Worker views — keep existing "nothing today" behaviour when their team has no work.
+      // Dip batches still render underneath so a clear pretzel day doesn't hide them.
       if (!hasShape && !hasBfp) {
         return `<div class="no-prod">${t('nothing_today')}<br>
           <span style="font-size:13px;color:var(--gray-3)">${t('no_prod_extra')}</span>
-        </div>`;
+        </div>${dipsHtml}`;
       }
       if (!teamHas) {
         const teamLabel = type === 'shape' ? t('shape_label') : t('bfp_label');
         return `<div class="no-prod" style="padding:32px 20px">${t('nothing_for', { team: teamLabel })}<br>
-          <span style="font-size:13px;color:var(--gray-3)">${t('all_clear')}</span></div>`;
+          <span style="font-size:13px;color:var(--gray-3)">${t('all_clear')}</span></div>${dipsHtml}`;
       }
       return renderWorkerDayView(type, dateStr);
     }
@@ -3676,43 +3694,46 @@
     }).join('');
   }
 
-  function renderDipCard(dipSku, dateStr, report) {
+  // One entry per sku+date for the current data. Cleared at the start of
+  // buildOptimalSchedule so a reload doesn't reuse a stale plan. Day
+  // navigation reuses it: inventory has not changed.
+  let dipPlanCache = new Map();
+
+  // Shared dip-batch plan. The Dips tab, the back-of-house section, and the
+  // week counts all read this so a card and the week line use one math path.
+  // scheduleDip is the batch math. Today's cheese_done rows are backed out of
+  // inventory for the card only: logging a batch must not shrink the target
+  // (and must not pull a later order onto today). UPCOMING still uses the
+  // live schedule.
+  function planDipSchedule(dipSku, dateStr, report) {
+    const cacheKey = `${dipSku}|${dateStr}`;
+    if (dipPlanCache.has(cacheKey)) return dipPlanCache.get(cacheKey);
     const cfg = DIP_CONFIG[dipSku];
-    if (!cfg) return '';
+    if (!cfg) return null;
     const dailyAvg = dipDailyAvgs[dipSku] || (dipSku === CHEESE_KEY ? cheeseFohDailyAvg : 0);
-    const sched = scheduleDip({
+    const args = {
       dipSku,
       deliveries: allDeliveries,
-      inventoryReport: report,
       fohDailyAvg: dailyAvg,
       today: dateStr,
       skuAliases,
       deferrals,
       lookaheadDays: 14,
-    });
-
-    const dayState = productionState[dateStr] || {};
-    const doneList = dayState.cheeseDone || []; // log key stays cheese_done across all dips
+    };
+    const doneList = ((productionState[dateStr] || {}).cheeseDone || []).filter(c => c.sku === dipSku);
     // todayMadeUnits tallies dips produced today for this SKU (each log entry
     // contributes batches × singleBatchSize OR doubleBatchSize per its size).
-    const todayMadeUnits = doneList
-      .filter(c => c.sku === dipSku)
-      .reduce((s, c) => {
-        const sz = c.size === 'double' ? cfg.doubleBatchSize : cfg.singleBatchSize;
-        return s + (Number(c.batches) || 0) * sz;
-      }, 0);
+    const todayMadeUnits = doneList.reduce((s, c) => {
+      const sz = c.size === 'double' ? cfg.doubleBatchSize : cfg.singleBatchSize;
+      return s + (Number(c.batches) || 0) * sz;
+    }, 0);
     const todayMadeBatches = Math.max(0, Math.round(doneList
-      .filter(c => c.sku === dipSku)
       .reduce((s, c) => s + (Number(c.batches) || 0), 0)));
 
-    // The day's card uses the START-OF-DAY plan. cheese_done credits on-hand
-    // (coldFerment), so a schedule built from the live report shrinks today's
-    // target as batches are logged and the card read "Done" halfway through
-    // (and could pull later orders forward). Take today's made dips back out
-    // of inventory for the card only; UPCOMING still uses the live schedule.
+    const sched = scheduleDip({ ...args, inventoryReport: report });
     let planSched = sched;
     if (todayMadeUnits > 0.01) {
-      const eff = report.effective || {};
+      const eff = report?.effective || {};
       const planReport = {
         ...report,
         effective: {
@@ -3720,17 +3741,70 @@
           coldFerment: { ...(eff.coldFerment || {}), [dipSku]: ((eff.coldFerment || {})[dipSku] || 0) - todayMadeUnits },
         },
       };
-      planSched = scheduleDip({
-        dipSku,
-        deliveries: allDeliveries,
-        inventoryReport: planReport,
-        fohDailyAvg: dailyAvg,
-        today: dateStr,
-        skuAliases,
-        deferrals,
-        lookaheadDays: 14,
-      });
+      planSched = scheduleDip({ ...args, inventoryReport: planReport });
     }
+    const planned = { cfg, dailyAvg, sched, planSched, todayMadeUnits, todayMadeBatches };
+    dipPlanCache.set(cacheKey, planned);
+    return planned;
+  }
+
+  // Forward plan from real today. Today's count matches the dip card
+  // (start-of-day plan). Later dates use the live schedule, the same source
+  // as the card's UPCOMING list, so a batch is not counted on two days.
+  function indexDipBatches(anchorDate) {
+    const report = getInventoryReportLocal();
+    const byDate = {};
+    const ensure = (ds) => {
+      if (!byDate[ds]) byDate[ds] = { batches: 0, overdue: false, made: 0 };
+      return byDate[ds];
+    };
+    const madeOn = (ds) => {
+      const doneList = (productionState[ds] || {}).cheeseDone || [];
+      return Math.max(0, Math.round(doneList
+        .filter(c => DIP_CONFIG[c.sku])
+        .reduce((s, c) => s + (Number(c.batches) || 0), 0)));
+    };
+    Object.keys(DIP_CONFIG).forEach((dipSku) => {
+      const planned = planDipSchedule(dipSku, anchorDate, report);
+      if (!planned) return;
+      const { sched, planSched, todayMadeUnits, todayMadeBatches } = planned;
+      const dayBatches = planSched.batches.filter(b => b.date === anchorDate);
+      if (dayBatches.length) {
+        const row = ensure(anchorDate);
+        row.batches += dayBatches.length;
+        row.overdue = row.overdue || dayBatches.some(b => b.overdue);
+      } else if (todayMadeUnits > 0.01) {
+        const row = ensure(anchorDate);
+        row.batches += Math.max(1, todayMadeBatches);
+      }
+      sched.batches.filter(b => b.date > anchorDate).forEach((b) => {
+        const row = ensure(b.date);
+        row.batches += 1;
+        row.overdue = row.overdue || !!b.overdue;
+      });
+    });
+    Object.keys(byDate).forEach((ds) => { byDate[ds].made = madeOn(ds); });
+    return byDate;
+  }
+
+  // True when this date still has a dip batch to make. Used so the pretzel
+  // "day completed" banner doesn't cover unfinished cheese.
+  function dipsOutstanding(dateStr) {
+    const report = getInventoryReportLocal();
+    return Object.keys(DIP_CONFIG).some((dipSku) => {
+      const planned = planDipSchedule(dipSku, dateStr, report);
+      if (!planned) return false;
+      const dayBatches = planned.planSched.batches.filter(b => b.date === dateStr);
+      if (!dayBatches.length) return false;
+      const targetUnits = dayBatches.reduce((s, b) => s + (Number(b.units) || 0), 0);
+      return planned.todayMadeUnits < targetUnits - 0.01;
+    });
+  }
+
+  function renderDipCard(dipSku, dateStr, report) {
+    const planned = planDipSchedule(dipSku, dateStr, report);
+    if (!planned) return '';
+    const { cfg, dailyAvg, sched, planSched, todayMadeUnits, todayMadeBatches } = planned;
 
     const dayBatches = planSched.batches.filter(b => b.date === dateStr);
     const coverSeen = new Set();
@@ -4005,11 +4079,29 @@
     return `<div class="alert-banner">${label} ${hits.join('; ')}</div>`;
   }
 
-  function renderCheeseTab(dateStr) {
-    // Tab key is still 'cheese' (legacy) but rendered content is now all dips.
+  // Dip cards (cheese + retail) as one block. embedded = the Dips tab body,
+  // same heading and cards as before. plain = inside the manager team card
+  // (already on white). Default = its own white card at the bottom of a
+  // worker day, readable on the dark page.
+  function renderDipsSection(dateStr, opts = {}) {
     const report = getInventoryReportLocal();
     const dipsHtml = Object.keys(DIP_CONFIG).map(sku => renderDipCard(sku, dateStr, report)).join('');
+    const inner = `
+      <div style="margin-bottom:16px">
+        <div style="font:800 18px 'Paytone One',sans-serif;color:var(--dark)">${appLang === 'es' ? '🧀 Salsas' : '🧀 Dips'}</div>
+        <div style="font:400 12px 'Manrope',sans-serif;color:var(--gray-3)">
+          ${appLang === 'es' ? 'Programación FOH para queso y salsas de menudeo' : 'FOH schedule for cheese + retail dips'}
+        </div>
+      </div>
+      ${dipAuditNotes(dateStr)}
+      ${dipsHtml}`;
+    if (opts.embedded) return inner;
+    if (opts.plain) return `<section class="dips-section" data-dips-section>${inner}</section>`;
+    return `<section class="dips-section team-card" data-dips-section><div class="team-body">${inner}</div></section>`;
+  }
 
+  function renderCheeseTab(dateStr) {
+    // Tab key is still 'cheese' (legacy) but rendered content is now all dips.
     const calUrl = 'https://dpc-catering-checkout.drew-f39.workers.dev/foh-cal.ics';
     const calHint = `
       <div style="margin-top:24px;padding:12px;background:#f8f8f8;border-radius:8px;font:400 11px 'Manrope',sans-serif;color:var(--gray-3)">
@@ -4018,14 +4110,7 @@
       </div>`;
 
     return `<div class="team-card"><div class="team-body">
-      <div style="margin-bottom:16px">
-        <div style="font:800 18px 'Paytone One',sans-serif;color:var(--dark)">${appLang === 'es' ? '🧀 Salsas' : '🧀 Dips'}</div>
-        <div style="font:400 12px 'Manrope',sans-serif;color:var(--gray-3)">
-          ${appLang === 'es' ? 'Programación FOH para queso y salsas de menudeo' : 'FOH schedule for cheese + retail dips'}
-        </div>
-      </div>
-      ${dipAuditNotes(dateStr)}
-      ${dipsHtml}
+      ${renderDipsSection(dateStr, { embedded: true })}
       ${calHint}
     </div></div>`;
   }
@@ -4777,6 +4862,24 @@
     const today    = new Date();
     const todayStr = toDateStr(today);
     const statusIcon = s => s === 'done' ? '✅' : s === 'partial' ? '⏳' : s === 'todo' ? '⬜' : '—';
+    const showShape = userRole === 'manager' || userRole === 'shape';
+    const showBfp   = userRole === 'manager' || userRole === 'bfp';
+    // ?role=dips and FOH keep the week list they already have.
+    const showDips  = userRole === 'manager' || userRole === 'shape' || userRole === 'bfp';
+    const dipLine = (info) => {
+      const total = Number(info.batches) || 0;
+      const made = Number(info.made) || 0;
+      let status = 'none';
+      if (total > 0) {
+        if (made <= 0.01) status = 'todo';
+        else if (made + 0.01 >= total) status = 'done';
+        else status = 'partial';
+      }
+      let icon = statusIcon(status);
+      if (total > 0 && status !== 'done' && info.overdue) icon = '🚨';
+      const label = t('dips_tab');
+      return total > 0 ? `${icon} ${label}: ${fmtBatches(total)}` : `${icon} ${label}`;
+    };
     let html = '';
 
     for (let i = 0; i < SCHEDULE_LOOKAHEAD; i++) {
@@ -4789,9 +4892,9 @@
       const bTotal   = bItems.reduce((s, x) => s + x.batches, 0);
       const sStatus  = getTeamStatus('shape', ds);
       const bStatus  = getTeamStatus('bfp', ds);
-      const showShape = userRole === 'manager' || userRole === 'shape';
-      const showBfp   = userRole === 'manager' || userRole === 'bfp';
-      const isEmpty   = (showShape ? sTotal : 0) + (showBfp ? bTotal : 0) === 0;
+      const dipInfo  = (schedule.dips || {})[ds] || { batches: 0, overdue: false, made: 0 };
+      const dTotal   = showDips ? (Number(dipInfo.batches) || 0) : 0;
+      const isEmpty  = (showShape ? sTotal : 0) + (showBfp ? bTotal : 0) + dTotal === 0;
 
       if (i === 0) html += `<div class="week-section-lbl">${t('this_week')}</div>`;
       else if (i === 7) html += `<div class="week-section-lbl">${t('next_week')}</div>`;
@@ -4809,6 +4912,7 @@
         <div class="week-row-right">
           ${showShape ? `<span class="week-team-line">${shapeText}</span>` : ''}
           ${showBfp   ? `<span class="week-team-line">${bfpText}</span>`   : ''}
+          ${showDips  ? `<span class="week-team-line">${dipLine(dipInfo)}</span>` : ''}
           <span class="week-chevron">›</span>
         </div>
       </div>`;
