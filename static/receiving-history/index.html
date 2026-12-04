@@ -242,11 +242,7 @@
 </head>
 <body>
 
-  <!-- PIN gate — blocks the whole page until a valid 4-digit employee code is
-       entered. Visible by default in CSS so it's the first thing painted; the
-       inline script below hides it instantly (no flash) if this device
-       already unlocked earlier in the browser session. Same codes as the
-       production app. -->
+  <!-- PIN gate. The code is checked on the server. -->
   <div class="pin-gate" id="pin-gate">
     <div class="pin-gate-logo">🥨</div>
     <div class="pin-gate-title">Dangerous Pretzel Co.</div>
@@ -267,9 +263,15 @@
     // the deferred module script even starts, so an already-unlocked device
     // never flashes the PIN screen.
     try {
-      if (sessionStorage.getItem('receiving-pin-unlocked') === '1') {
-        document.getElementById('pin-gate').classList.add('pin-gate-hidden');
-      }
+      sessionStorage.removeItem('receiving-pin-unlocked');
+      sessionStorage.removeItem('receiving-pin-code');
+      sessionStorage.removeItem('prod-pin-unlocked');
+      const session = JSON.parse(sessionStorage.getItem('dpc-unlock') || 'null');
+      const links = session && Array.isArray(session.links) ? session.links : [];
+      const allowed = session && session.token && !session.code
+        && (session.legacyProduction || links.includes('receiving-history'));
+      if (allowed) document.getElementById('pin-gate').classList.add('pin-gate-hidden');
+      else if (session && session.code) sessionStorage.removeItem('dpc-unlock');
     } catch (_) {}
   </script>
 
@@ -420,70 +422,35 @@
   </div>
 
   <script type="module">
-    import { appendLog, fetchLog } from '../../scripts/sheet-logger.js?v=dpclog';
+    import { appendLog, fetchLog } from '../../scripts/sheet-logger.js?v=dpclog-auth';
+    import {
+      bindStaffKeypad, ensureSession, getSessionUnlock, sessionCanOpen,
+    } from '../../scripts/staff-access.js?v=2026-12-04-staff-auth';
     import { INGREDIENT_CATALOG, resolveIngredients } from '../../scripts/ingredient-catalog.js?v=2026-11-23-no-bourbon';
 
     const LOG_PATH = '/dangpretz/receiving';
     const TEMP_THRESHOLD = 42;
 
-    // ─────────────────────────────────────────────────────────────
-    // PIN GATE — same employee codes as the production app. Blocks the
-    // whole page until a valid 4-digit code is entered; once unlocked,
-    // the code itself (not a typed name) is what tags each receiving
-    // session, replacing the old "Received By" field.
-    // ─────────────────────────────────────────────────────────────
-    const PIN_CODES       = ['0068', '0571', '8468', '6124', '9281', '9646', '6362', '4614', '9709', '1377'];
-    const PIN_SESSION_KEY = 'receiving-pin-unlocked';
-    const PIN_CODE_KEY    = 'receiving-pin-code';
-    let currentPinCode = '';
+    // PIN gate. A successful login stores a staff ref, which is what new
+    // receiving rows record. The code itself is not kept on this page.
+    const RECEIVING_PAGE = 'receiving-history';
+
+    function actorRef() {
+      const session = getSessionUnlock();
+      return (session && session.staffRef) || '';
+    }
 
     function waitForPinUnlock() {
       const gate = document.getElementById('pin-gate');
-      let already = false;
-      try { already = sessionStorage.getItem(PIN_SESSION_KEY) === '1'; } catch (_) {}
-      if (already) {
-        gate.classList.add('pin-gate-hidden');
-        try { currentPinCode = sessionStorage.getItem(PIN_CODE_KEY) || ''; } catch (_) {}
-        return Promise.resolve();
-      }
-      return new Promise((resolve) => {
-        let entered = '';
-        const dots    = [...gate.querySelectorAll('.pin-dot')];
-        const errorEl = document.getElementById('pin-error');
-        const updateDots = () => dots.forEach((d, i) => d.classList.toggle('filled', i < entered.length));
-        const tryUnlock = () => {
-          if (PIN_CODES.includes(entered)) {
-            currentPinCode = entered;
-            try { sessionStorage.setItem(PIN_SESSION_KEY, '1'); sessionStorage.setItem(PIN_CODE_KEY, entered); } catch (_) {}
-            gate.classList.add('pin-gate-hidden');
-            resolve();
-            return;
-          }
-          errorEl.textContent = 'Incorrect code';
-          gate.classList.add('pin-shake');
-          setTimeout(() => { gate.classList.remove('pin-shake'); entered = ''; updateDots(); }, 350);
-        };
-        document.getElementById('pin-keypad').addEventListener('click', (e) => {
-          const btn = e.target.closest('button[data-key]');
-          if (!btn) return;
-          const key = btn.dataset.key;
-          errorEl.textContent = '';
-          if (key === 'clr') entered = '';
-          else if (key === 'del') entered = entered.slice(0, -1);
-          else if (entered.length < 4) entered += key;
-          updateDots();
-          if (entered.length === 4) setTimeout(tryUnlock, 100);
+      return ensureSession().then((session) => {
+        if (session && sessionCanOpen(session, RECEIVING_PAGE)) {
+          gate.classList.add('pin-gate-hidden');
+          return session;
+        }
+        gate.classList.remove('pin-gate-hidden');
+        return bindStaffKeypad(gate, {
+          allow: (next) => sessionCanOpen(next, RECEIVING_PAGE),
         });
-        document.addEventListener('keydown', (e) => {
-          if (gate.classList.contains('pin-gate-hidden')) return;
-          if (/^[0-9]$/.test(e.key) && entered.length < 4) {
-            entered += e.key; errorEl.textContent = ''; updateDots();
-            if (entered.length === 4) setTimeout(tryUnlock, 100);
-          } else if (e.key === 'Backspace') {
-            entered = entered.slice(0, -1); updateDots();
-          }
-        });
-        updateDots();
       });
     }
 
@@ -641,7 +608,7 @@
       try {
         for (const item of sessionItems) {
           await appendLog(LOG_PATH, {
-            action: 'receive', sessionId, itemId: item.itemId, enteredCode: currentPinCode,
+            action: 'receive', sessionId, itemId: item.itemId, enteredCode: actorRef(),
             date, timeStamp: new Date().toISOString(),
             supplier: supplierName, barcode: item.barcode, productId: item.productId,
             productName: item.productName, packSize: item.packSize,
@@ -805,13 +772,13 @@
 
         return `<div class="session-card">
           <div class="session-summary">
-            <div class="session-info"><div class="session-date">${escapeHtml(dateLabel)}</div><div class="session-meta">Code ${escapeHtml(s.enteredCode || '—')}</div></div>
+            <div class="session-info"><div class="session-date">${escapeHtml(dateLabel)}</div><div class="session-meta">Staff ${escapeHtml(s.enteredCode || '—')}</div></div>
             <div class="session-badges"><span class="badge badge-supplier">${escapeHtml(supplierLabel)}</span>${hasFail ? '<span class="badge badge-fail">Temp Fail</span>' : ''}${hasUnknown ? '<span class="badge badge-fail" style="background:#4a3a1a;color:#e0a030">Unidentified</span>' : ''}</div>
             <span class="item-count-badge">${count} item${count !== 1 ? 's' : ''}</span>
             <span class="expand-icon">&#8964;</span>
           </div>
           <div class="session-body">
-            <div class="session-body-meta"><strong>Supplier:</strong> ${escapeHtml(supplierLabel)} &nbsp;·&nbsp; <strong>Code:</strong> ${escapeHtml(s.enteredCode || '—')} &nbsp;·&nbsp; <strong>Date:</strong> ${escapeHtml(s.date || '—')}</div>
+            <div class="session-body-meta"><strong>Supplier:</strong> ${escapeHtml(supplierLabel)} &nbsp;·&nbsp; <strong>Staff:</strong> ${escapeHtml(s.enteredCode || '—')} &nbsp;·&nbsp; <strong>Date:</strong> ${escapeHtml(s.date || '—')}</div>
             ${itemsHtml}
           </div>
         </div>`;
@@ -882,7 +849,7 @@
                 action: 'update_item', sessionId: session.sessionId, itemId: item.itemId,
                 productName: name, packSize: pack, requiresTemp: String(reqTemp),
                 temperature: tempStr, tempPass: tempPassStr,
-                timeStamp: new Date().toISOString(), fixedByCode: currentPinCode,
+                timeStamp: new Date().toISOString(), fixedByCode: actorRef(),
               });
               // Also save as a reusable catalog entry, keyed by the raw barcode,
               // so the next scan of the same product auto-identifies it. loadHistory()
@@ -936,7 +903,7 @@
             if (!sel.value || (sel.value === 'other' && !otherVal)) { showToast('Select a supplier', 'error'); return; }
             btn.disabled = true; btn.textContent = 'Saving…';
             try {
-              await appendLog(LOG_PATH, { action: 'update_supplier', sessionId: btn.dataset.session, supplier: supplierVal, timeStamp: new Date().toISOString(), fixedByCode: currentPinCode });
+              await appendLog(LOG_PATH, { action: 'update_supplier', sessionId: btn.dataset.session, supplier: supplierVal, timeStamp: new Date().toISOString(), fixedByCode: actorRef() });
               showToast('Supplier saved', 'success');
               await loadHistory();
             } catch (err) {

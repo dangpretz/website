@@ -126,10 +126,8 @@
 </head>
 <body>
 
-  <!-- PIN gate — the ONLY keypad left in the codebase. Every other tool page
-       redirects here instead of showing its own. Visible by default in CSS;
-       the inline script below hides it instantly (no flash) if this tab
-       already unlocked earlier in the session. -->
+  <!-- PIN gate. The code is checked on the server. Visible until this tab
+       has a staff session. -->
   <div class="pin-gate" id="pin-gate">
     <div class="pin-gate-logo">🥨</div>
     <div class="pin-gate-title">Dangerous Pretzel Co.</div>
@@ -147,8 +145,15 @@
   </div>
   <script>
     try {
-      if (sessionStorage.getItem('dpc-unlock')) {
+      sessionStorage.removeItem('prod-pin-unlocked');
+      sessionStorage.removeItem('receiving-pin-unlocked');
+      sessionStorage.removeItem('receiving-pin-code');
+      const raw = sessionStorage.getItem('dpc-unlock');
+      const session = raw ? JSON.parse(raw) : null;
+      if (session && session.token && !session.code) {
         document.getElementById('pin-gate').classList.add('pin-gate-hidden');
+      } else if (session && session.code) {
+        sessionStorage.removeItem('dpc-unlock');
       }
     } catch (_) {}
   </script>
@@ -174,13 +179,13 @@
       <div id="link-grid" class="link-grid"></div>
       <div id="empty-state" class="empty-state" hidden>
         <strong>No pages assigned yet</strong>
-        Ask your manager to grant access to your code.
+        Ask your manager to grant you access.
       </div>
 
       <div id="manager-panel" hidden>
         <div class="manager-section-title">Manage Access</div>
         <div class="manager-section-sub">
-          Toggle which pages each PIN code can see, and whether they can edit or only view each one. Changes apply the next time that code logs in.
+          Toggle which pages each person can see, and whether they can edit or only view each one. Changes apply the next time they log in.
           "View only" is currently enforced on Delivery Planner — other pages don't yet tell the difference, though the setting is saved either way.
         </div>
         <div id="staff-cards"></div>
@@ -204,73 +209,19 @@
   </div>
 
   <script type="module">
-    import { fetchLog, appendLog } from '../scripts/sheet-logger.js?v=dpclog';
+    import { fetchLog, appendLog } from '../scripts/sheet-logger.js?v=dpclog-auth';
     import {
       STAFF_LOG_PATH, LINK_CATALOG, resolveStaffDirectory,
-      getSessionUnlock, setSessionUnlock, clearSessionUnlock,
+      clearSessionUnlock,
       ACCESS_EDIT, ACCESS_VIEW,
-    } from '../scripts/staff-access.js';
-
-    // ─────────────────────────────────────────────────────────────
-    // PIN GATE
-    // ─────────────────────────────────────────────────────────────
-    // Accepts any code the resolved directory already knows about — the
-    // bootstrap manager, the legacy defaults, and anything a manager has
-    // added via the panel below. The keypad itself is interactive right
-    // away (no waiting on the directory fetch to attach listeners); only
-    // the final 4-digit check awaits `knownCodesPromise`, so a freshly
-    // added code works immediately without stalling the keypad on load.
-    function waitForPinEntry(knownCodesPromise) {
-      const gate = document.getElementById('pin-gate');
-      return new Promise((resolve) => {
-        let entered = '';
-        const dots = [...gate.querySelectorAll('.pin-dot')];
-        const errorEl = document.getElementById('pin-error');
-        const updateDots = () => dots.forEach((d, i) => d.classList.toggle('filled', i < entered.length));
-        const tryUnlock = () => {
-          const attempt = entered;
-          knownCodesPromise.then((knownCodes) => {
-            if (attempt !== entered) return; // cleared/edited while the directory was loading
-            if (knownCodes.includes(attempt)) {
-              gate.classList.add('pin-gate-hidden');
-              resolve(attempt);
-              return;
-            }
-            errorEl.textContent = 'Incorrect code';
-            gate.classList.add('pin-shake');
-            setTimeout(() => { gate.classList.remove('pin-shake'); entered = ''; updateDots(); }, 350);
-          });
-        };
-        document.getElementById('pin-keypad').addEventListener('click', (e) => {
-          const btn = e.target.closest('button[data-key]');
-          if (!btn) return;
-          const key = btn.dataset.key;
-          errorEl.textContent = '';
-          if (key === 'clr') entered = '';
-          else if (key === 'del') entered = entered.slice(0, -1);
-          else if (entered.length < 4) entered += key;
-          updateDots();
-          if (entered.length === 4) setTimeout(tryUnlock, 100);
-        });
-        document.addEventListener('keydown', (e) => {
-          if (gate.classList.contains('pin-gate-hidden')) return;
-          if (/^[0-9]$/.test(e.key) && entered.length < 4) {
-            entered += e.key; errorEl.textContent = ''; updateDots();
-            if (entered.length === 4) setTimeout(tryUnlock, 100);
-          } else if (e.key === 'Backspace') {
-            entered = entered.slice(0, -1); updateDots();
-          }
-        });
-        updateDots();
-      });
-    }
+      bindStaffKeypad, ensureSession,
+    } from '../scripts/staff-access.js?v=2026-12-04-staff-auth';
 
     // ─────────────────────────────────────────────────────────────
     // DATA
     // ─────────────────────────────────────────────────────────────
     let directoryLogs = [];
     let directory = {};
-    let currentCode = '';
     let currentSession = null;
 
     async function loadDirectory() {
@@ -295,19 +246,22 @@
       setTimeout(() => { t.classList.add('fade'); setTimeout(() => t.remove(), 400); }, 3500);
     }
 
-    async function saveStaff({ code, name, isManager, links }, btn) {
-      if (!/^[0-9]{4}$/.test(code)) { showToast('Code must be 4 digits', 'error'); return; }
+    async function saveStaff({ ref, code, name, isManager, links }, btn) {
+      const creating = !ref;
+      if (creating && !/^[0-9]{4}$/.test(code || '')) { showToast('Code must be 4 digits', 'error'); return; }
       if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      const row = {
+        action: 'set_staff',
+        name: name || '',
+        isManager: !!isManager,
+        links: links.join(','),
+        updatedBy: (currentSession && currentSession.staffRef) || '',
+        timeStamp: new Date().toISOString(),
+      };
+      if (creating) row.code = code;
+      else row.ref = ref;
       try {
-        await appendLog(STAFF_LOG_PATH, {
-          action: 'set_staff',
-          code,
-          name: name || '',
-          isManager: !!isManager,
-          links: links.join(','),
-          updatedBy: currentCode,
-          timeStamp: new Date().toISOString(),
-        });
+        await appendLog(STAFF_LOG_PATH, row);
         showToast('Saved', 'success');
         await loadDirectory();
         renderManagerPanel();
@@ -338,7 +292,7 @@
       btn.classList.remove('confirming');
     }
 
-    async function deleteStaff(code, name, btn) {
+    async function deleteStaff(ref, name, btn) {
       if (btn && !btn.dataset.confirming) { armDeleteConfirm(btn); return; }
       if (btn) {
         clearTimeout(btn._confirmTimer);
@@ -347,26 +301,17 @@
         btn.disabled = true;
         btn.textContent = 'Removing…';
       }
-      const label = name && name.trim() ? name.trim() : `code ${code}`;
+      const label = name && name.trim() ? name.trim() : 'This person';
       try {
         await appendLog(STAFF_LOG_PATH, {
           action: 'delete_staff',
-          code,
-          updatedBy: currentCode,
+          ref,
+          updatedBy: (currentSession && currentSession.staffRef) || '',
           timeStamp: new Date().toISOString(),
         });
         await loadDirectory();
-        // The bootstrap manager code can't be fully removed — it always
-        // falls back to the built-in manager (see resolveStaffDirectory),
-        // so it'll still be sitting right there afterward, reset. Say so
-        // explicitly instead of a generic "Removed" that reads as "did
-        // nothing" when the card obviously didn't vanish. Every other code
-        // (legacy shared or manually added) genuinely disappears.
-        if (directory[code]) {
-          showToast(`${label} can't be fully removed — reset to default access instead`, 'success');
-        } else {
-          showToast(`Removed ${label}`, 'success');
-        }
+        if (directory[ref]) showToast(`${label} is still on the list`, 'success');
+        else showToast(`Removed ${label}`, 'success');
         renderManagerPanel();
       } catch (err) {
         showToast('Failed: ' + (err.message || 'unknown error'), 'error');
@@ -434,59 +379,57 @@
       panel.hidden = false;
 
       const cardsEl = document.getElementById('staff-cards');
-      // Named entries first (alphabetically); anyone still unnamed — the
-      // seeded "(unassigned)" placeholder or a blank name on a manually
-      // added code — sinks to the bottom, sorted by code.
-      const hasName = (code) => {
-        const n = (directory[code].name || '').trim();
+      // Named entries first. Unnamed people sink to the bottom. The directory
+      // no longer includes the code, so cards are keyed by ref.
+      const hasName = (ref) => {
+        const n = (directory[ref].name || '').trim();
         return n !== '' && n !== '(unassigned)';
       };
-      const codes = Object.keys(directory).sort((a, b) => {
+      const refs = Object.keys(directory).sort((a, b) => {
         const aHas = hasName(a);
         const bHas = hasName(b);
         if (aHas !== bHas) return aHas ? -1 : 1;
         if (aHas) return directory[a].name.localeCompare(directory[b].name, undefined, { sensitivity: 'base' }) || a.localeCompare(b);
         return a.localeCompare(b);
       });
-      cardsEl.innerHTML = codes.map((code) => {
-        const entry = directory[code];
+      cardsEl.innerHTML = refs.map((ref) => {
+        const entry = directory[ref];
         return `
-          <div class="staff-card" data-code="${escapeHtml(code)}">
+          <div class="staff-card" data-ref="${escapeHtml(ref)}">
             <div class="staff-card-head">
               <input type="text" class="staff-name" value="${escapeHtml(entry.name)}" placeholder="Name">
-              <span class="staff-code">${escapeHtml(code)}</span>
               <label class="staff-manager-toggle">
                 <input type="checkbox" class="staff-ismanager" ${entry.isManager ? 'checked' : ''}> Manager
               </label>
             </div>
-            <div class="staff-links-grid">${linksGridHtml(entry, 'links-' + code)}</div>
+            <div class="staff-links-grid">${linksGridHtml(entry, 'links-' + ref)}</div>
             <div class="staff-card-actions">
-              <button class="btn-save-staff" data-save-code="${escapeHtml(code)}">Save</button>
-              <button class="btn-delete-staff" data-delete-code="${escapeHtml(code)}">Delete</button>
+              <button class="btn-save-staff" data-save-ref="${escapeHtml(ref)}">Save</button>
+              <button class="btn-delete-staff" data-delete-ref="${escapeHtml(ref)}">Delete</button>
             </div>
           </div>
         `;
       }).join('');
 
-      cardsEl.querySelectorAll('[data-save-code]').forEach((btn) => {
+      cardsEl.querySelectorAll('[data-save-ref]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const code = btn.dataset.saveCode;
-          const card = cardsEl.querySelector(`.staff-card[data-code="${CSS.escape(code)}"]`);
+          const ref = btn.dataset.saveRef;
+          const card = cardsEl.querySelector(`.staff-card[data-ref="${CSS.escape(ref)}"]`);
           const name = card.querySelector('.staff-name').value.trim();
           const isManager = card.querySelector('.staff-ismanager').checked;
           const links = collectLinksFromGrid(card.querySelector('.staff-links-grid'));
-          saveStaff({ code, name, isManager, links }, btn);
+          saveStaff({ ref, name, isManager, links }, btn);
         });
       });
 
       cardsEl.querySelectorAll('.staff-links-grid').forEach(wireLinkRowToggles);
 
-      cardsEl.querySelectorAll('[data-delete-code]').forEach((btn) => {
+      cardsEl.querySelectorAll('[data-delete-ref]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const code = btn.dataset.deleteCode;
-          const card = cardsEl.querySelector(`.staff-card[data-code="${CSS.escape(code)}"]`);
+          const ref = btn.dataset.deleteRef;
+          const card = cardsEl.querySelector(`.staff-card[data-ref="${CSS.escape(ref)}"]`);
           const name = card.querySelector('.staff-name').value;
-          deleteStaff(code, name, btn);
+          deleteStaff(ref, name, btn);
         });
       });
 
@@ -532,7 +475,7 @@
       const greeting = document.getElementById('nav-greeting');
       const logout = document.getElementById('nav-logout');
       greeting.hidden = false;
-      greeting.textContent = currentSession.name ? `Hi, ${currentSession.name}` : `Code ${currentCode}`;
+      greeting.textContent = currentSession.name ? `Hi, ${currentSession.name}` : 'Hi';
       logout.hidden = false;
       document.getElementById('hero-sub').textContent = currentSession.name
         ? `Welcome back, ${currentSession.name}.`
@@ -558,30 +501,15 @@
     // ─────────────────────────────────────────────────────────────
     (async () => {
       document.getElementById('link-status').hidden = false;
-
-      // Kick the directory fetch off immediately, but don't block the
-      // keypad on it — the keypad is clickable right away, and only the
-      // final 4-digit check awaits this promise (see waitForPinEntry).
-      const directoryPromise = loadDirectory().then(() => Object.keys(directory));
-
-      // If this tab already unlocked earlier, skip the keypad entirely — the
-      // sync inline script above already hid the gate visually; this just
-      // needs to avoid awaiting a click that will never come.
-      const existing = getSessionUnlock();
-      if (existing && existing.code) {
-        document.getElementById('pin-gate').classList.add('pin-gate-hidden');
-        currentCode = existing.code;
-        await directoryPromise;
+      const gate = document.getElementById('pin-gate');
+      currentSession = await ensureSession();
+      if (!currentSession) {
+        gate.classList.remove('pin-gate-hidden');
+        currentSession = await bindStaffKeypad(gate);
       } else {
-        currentCode = await waitForPinEntry(directoryPromise);
+        gate.classList.add('pin-gate-hidden');
       }
-
-      const entry = directory[currentCode] || { name: '', isManager: false, links: [], levels: {} };
-      currentSession = {
-        code: currentCode, name: entry.name, isManager: entry.isManager,
-        links: entry.links, levels: entry.levels || {}, ts: Date.now(),
-      };
-      setSessionUnlock(currentSession);
+      await loadDirectory();
 
       document.getElementById('link-status').hidden = true;
 
