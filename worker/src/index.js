@@ -6,6 +6,7 @@
    operator-linebreak, no-nested-ternary, prefer-template, no-mixed-operators,
    default-case, consistent-return, padded-blocks, semi-style, no-multi-str,
    no-template-curly-in-string, indent, camelcase, function-paren-newline,
+   quote-props,
    implicit-arrow-linebreak, object-curly-newline, import/no-relative-packages
 */
 // Cloudflare Worker — DPC catering checkout, Square sync, FOH cheese feed.
@@ -397,24 +398,74 @@ const SQUARE_NAME_MAP = {
   'bulk dangerous dip':          'bulk dangerous dip (25 srv)',
   'plain bombs':                 'plain bombs',
   'bees bats':                   'bees bats',
+  // Retail counter names (signage menu) and Christkindlmarkt booth names.
+  // Booth items are the ones Square sells as "(Market)". Salty and Saint Nick
+  // are the plain pretzel; FOH finishes Saint with cinnamon sugar. BBK is the
+  // 7oz garlic-parm pretzel. Devil's Delight is the 7oz pepperoni pretzel
+  // (batch code PDD07, "Pepperoni chico"). Dangerous Dip cups are 3oz cheese;
+  // the bulk key above stays for catering lines named exactly "dangerous dip".
+  'salty':                       '7oz plain',
+  'salty pretzel':               '7oz plain',
+  'salty pretzel (market)':      '7oz plain',
+  'saint':                       '7oz plain',
+  'saint pretzel':               '7oz plain',
+  'saint nick':                  '7oz plain',
+  'saint nick pretzel':          '7oz plain',
+  'saint nick pretzel (market)': '7oz plain',
+  'bbk':                         '7oz bbk',
+  'bbk pretzel':                 '7oz bbk',
+  'bbk pretzel (market)':        '7oz bbk',
+  'spicy bee':                   '7oz spicy bee',
+  'spicy bee pretzel':           '7oz spicy bee',
+  "devil's delight":             '7oz pepperoni',
+  "devil's delight pretzel":     '7oz pepperoni',
+  'salty bombs':                 'plain bombs',
+  'bootlegger':                  '7oz bootlegger',
+  'dangerous dip (market)':      '3oz cheese dip',
+  'sweet cream (market)':        'sweet cream dip',
+  'house mustard (market)':      'house mustard dip',
+  'hot ranch (market)':          'hot ranch dip',
 };
+
+const BOOTH_WASTE_RATE = 0.05;
 
 // Canonical SKU set for fuzzy fallback matching
 const CANONICAL_SKUS = [...new Set(Object.values(SQUARE_NAME_MAP))];
 
-function mapSquareToCanonicalSku(name, variation) {
+function normalizeSquareLookup(value) {
+  return String(value || '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+// Christkindlmarkt booth items are labeled "(Market)" in Square. A CKM or
+// Christkindlmarkt tag counts too. Retail counter items do not.
+export function isBoothSquareName(name) {
+  const n = normalizeSquareLookup(name);
+  return n.includes('(market)') || n.includes('christkindl') || /\bckm\b/.test(n);
+}
+
+// Nearest whole unit. A booth day under 10 of one SKU rounds to no waste row.
+export function boothWasteUnits(sold) {
+  const n = Number(sold) || 0;
+  if (n <= 0) return 0;
+  return Math.round(n * BOOTH_WASTE_RATE);
+}
+
+export function mapSquareToCanonicalSku(name, variation) {
   if (!name) return null;
-  const tries = [
-    `${name} ${variation || ''}`.trim().toLowerCase(),
-    name.trim().toLowerCase(),
-  ];
+  const base = normalizeSquareLookup(name);
+  const tries = [];
+  if (variation) tries.push(normalizeSquareLookup(`${name} ${variation}`));
+  tries.push(base);
   for (const t of tries) {
     if (SQUARE_NAME_MAP[t]) return SQUARE_NAME_MAP[t];
   }
   // Fuzzy: substring match
-  const lower = name.toLowerCase();
   for (const canonical of CANONICAL_SKUS) {
-    if (lower.includes(canonical.toLowerCase())) return canonical;
+    if (base.includes(canonical.toLowerCase())) return canonical;
   }
   return null;
 }
@@ -971,24 +1022,27 @@ async function runNightlySync(env) {
       out.steps.sales = { skipped: 'already synced', date };
     } else {
       const sales = await fetchSquareFohSales(env, 2);
-      const all = sales.byDate[date] || {};
-      const catering = sales.cateringByDate[date] || {};
-      const retail = subtractSkuMap(all, catering);
-      const orders = sales.ordersScanned;
-
-      await sheetAppend(FOH_SALES_LOG_PATH, {
-        action: 'sales_day', date, totals: all, orders,
+      const planned = planNightlySalesRows({
+        date,
+        tally: sales,
+        ordersScanned: sales.ordersScanned,
       });
-      const completions = Object.entries(retail).map(([sku, units]) => ({ sku, units }));
-      if (completions.length) {
-        await sheetAppend(PRODUCTION_LOG_PATH, {
-          action: 'foh_sale', date, completions,
-        });
+      for (const entry of planned.rows) {
+        const path = entry.log === 'production' ? PRODUCTION_LOG_PATH : FOH_SALES_LOG_PATH;
+        await sheetAppend(path, entry.row);
       }
       if (env.FOH_CAL_STATE) {
         await env.FOH_CAL_STATE.put(guardKey, new Date().toISOString(), { expirationTtl: 60 * 60 * 24 * 30 });
       }
-      out.steps.sales = { date, skusAll: Object.keys(all).length, skusRetail: completions.length, orders };
+      out.steps.sales = {
+        date,
+        skusAll: Object.keys(sales.byDate[date] || {}).length,
+        skusRetail: planned.retailCount,
+        orders: sales.ordersScanned,
+        dayOrders: planned.dayOrders,
+        wasteSkus: planned.wasteCount,
+        alert: planned.alert,
+      };
     }
   } catch (err) {
     out.ok = false;
@@ -1418,10 +1472,11 @@ function mountainDate(iso) {
  * (same matcher /dip-consumption uses — DIP_CONFIG wins, so "Dangerous Dip"
  * is the retail 3oz cheese cup, not the bulk SKU).
  *
- * Returns { daysSampled, ordersScanned, byDate, cateringByDate, totals,
- *           unmappedNames } where by*Date is { 'YYYY-MM-DD': { sku: units } }.
- * cateringByDate is the subset from catering orders, so the caller can take
- * retail = all − catering (catering draws down via the Delivery Planner).
+ * Returns { daysSampled, ordersScanned, byDate, cateringByDate, boothByDate,
+ *           unmappedByDate, ordersByDate, totals, unmappedNames }.
+ * by*Date is { 'YYYY-MM-DD': { sku: units } }. cateringByDate is the subset
+ * from catering orders, so retail = all − catering. boothByDate is the
+ * non-catering Christkindlmarkt "(Market)" subset, used for the 5% waste row.
  */
 async function fetchSquareFohSales(env, daysSampled = 28) {
   const locationId = env.SQUARE_LOCATION_ID || 'LEJ3PDZ9V6NYN';
@@ -1458,6 +1513,16 @@ async function fetchSquareFohSales(env, daysSampled = 28) {
     if (pageCount > 20) break;
   } while (cursor);
 
+  const tally = tallySquareFohOrders(orders);
+  return {
+    daysSampled,
+    ordersScanned: orders.length,
+    ...tally,
+  };
+}
+
+// Pure tally so the nightly rows can be tested without calling Square.
+export function tallySquareFohOrders(orders) {
   const dipMatchers = Object.entries(DIP_CONFIG).map(([sku, cfg]) => ({
     sku,
     nameRes: cfg.squareNames || [],
@@ -1466,6 +1531,9 @@ async function fetchSquareFohSales(env, daysSampled = 28) {
 
   const byDate = {};
   const cateringByDate = {};
+  const boothByDate = {};
+  const unmappedByDate = {};
+  const ordersByDate = {};
   const totals = {};
   const unmapped = new Set();
 
@@ -1474,21 +1542,23 @@ async function fetchSquareFohSales(env, daysSampled = 28) {
     bucket[date][sku] = (bucket[date][sku] || 0) + n;
   };
 
-  orders.forEach((o) => {
+  (orders || []).forEach((o) => {
     const date = mountainDate(o.created_at || o.closed_at || new Date().toISOString());
+    ordersByDate[date] = (ordersByDate[date] || 0) + 1;
     const catering = isCateringOrder(o);
     (o.line_items || []).forEach((li) => {
       const name = (li.name || '').trim();
       if (!name || name === 'Delivery Fee') return;
       const qty = parseInt(li.quantity, 10) || 0;
       if (qty <= 0) return;
+      const booth = isBoothSquareName(name);
 
-      // Dip line item?
+      // Dip line item? DIP_CONFIG wins over the name map, so a retail
+      // "Dangerous Dip" is the 3oz cup rather than the bulk catering SKU.
       let matchedSku = null;
       for (const { sku, nameRes } of dipMatchers) {
         if (nameRes.some((re) => re.test(name))) { matchedSku = sku; break; }
       }
-      // Else a pretzel / dough product?
       if (!matchedSku) {
         const canon = mapSquareToCanonicalSku(name, li.variation_name);
         if (canon) matchedSku = canon;
@@ -1497,12 +1567,16 @@ async function fetchSquareFohSales(env, daysSampled = 28) {
         add(byDate, date, matchedSku, qty);
         totals[matchedSku] = (totals[matchedSku] || 0) + qty;
         if (catering) add(cateringByDate, date, matchedSku, qty);
+        else if (booth) add(boothByDate, date, matchedSku, qty);
       } else {
         unmapped.add(name);
+        if (!unmappedByDate[date]) unmappedByDate[date] = {};
+        unmappedByDate[date][name] = (unmappedByDate[date][name] || 0) + qty;
       }
 
       // Dip-as-modifier (e.g. a pretzel ordered "with Dangerous Dip") — each
-      // modifier instance = parent qty units of that dip.
+      // modifier instance = parent qty units of that dip. A modifier on a
+      // booth pretzel counts toward booth waste.
       (li.modifiers || []).forEach((mod) => {
         const mname = (mod.name || '').trim();
         for (const { sku, modRes } of dipMatchers) {
@@ -1510,6 +1584,7 @@ async function fetchSquareFohSales(env, daysSampled = 28) {
             add(byDate, date, sku, qty);
             totals[sku] = (totals[sku] || 0) + qty;
             if (catering) add(cateringByDate, date, sku, qty);
+            else if (booth || isBoothSquareName(mname)) add(boothByDate, date, sku, qty);
             break;
           }
         }
@@ -1518,10 +1593,11 @@ async function fetchSquareFohSales(env, daysSampled = 28) {
   });
 
   return {
-    daysSampled,
-    ordersScanned: orders.length,
     byDate,
     cateringByDate,
+    boothByDate,
+    unmappedByDate,
+    ordersByDate,
     totals,
     unmappedNames: [...unmapped].sort(),
   };
@@ -1549,6 +1625,77 @@ function subtractSkuMap(a = {}, b = {}) {
     if (v > 0) out[sku] = v;
   });
   return out;
+}
+
+// Rows the nightly sync appends for one Mountain date.
+// `orders` on sales_day stays the scan-window count. `dayOrders` is that
+// date only, which is what the alert threshold uses. Unmapped names are
+// kept on the sales_day row. Booth waste is its own production row and is
+// not added into foh_sale. Resend in this worker only sends calendar
+// invites, so a mapping alert is the log row and not an email.
+export function planNightlySalesRows({ date, tally, ordersScanned = 0 }) {
+  const all = (tally && tally.byDate && tally.byDate[date]) || {};
+  const catering = (tally && tally.cateringByDate && tally.cateringByDate[date]) || {};
+  const booth = (tally && tally.boothByDate && tally.boothByDate[date]) || {};
+  const unmapped = (tally && tally.unmappedByDate && tally.unmappedByDate[date]) || {};
+  const dayOrders = (tally && tally.ordersByDate && tally.ordersByDate[date]) || 0;
+  const retail = subtractSkuMap(all, catering);
+  const mappedUnits = Object.values(all).reduce((sum, n) => sum + n, 0);
+
+  const salesDay = {
+    action: 'sales_day',
+    date,
+    totals: all,
+    orders: ordersScanned,
+    dayOrders,
+  };
+  if (Object.keys(unmapped).length) salesDay.unmapped = unmapped;
+
+  const rows = [{ log: 'foh-sales', row: salesDay }];
+  const completions = Object.entries(retail).map(([sku, units]) => ({ sku, units }));
+  if (completions.length) {
+    rows.push({
+      log: 'production',
+      row: { action: 'foh_sale', date, completions },
+    });
+  }
+
+  const wasteCompletions = Object.entries(booth)
+    .map(([sku, units]) => ({ sku, units: boothWasteUnits(units) }))
+    .filter((c) => c.units > 0);
+  if (wasteCompletions.length) {
+    rows.push({
+      log: 'production',
+      row: {
+        action: 'waste',
+        date,
+        source: 'booth',
+        completions: wasteCompletions,
+      },
+    });
+  }
+
+  const alert = dayOrders > 50 && mappedUnits === 0;
+  if (alert) {
+    rows.push({
+      log: 'production',
+      row: {
+        action: 'foh_sale_alert',
+        date,
+        orders: dayOrders,
+        mappedUnits: 0,
+      },
+    });
+  }
+
+  return {
+    rows,
+    dayOrders,
+    mappedUnits,
+    alert,
+    retailCount: completions.length,
+    wasteCount: wasteCompletions.length,
+  };
 }
 
 // ─── iCalendar feed for FOH ──────────────────────────────────────────────
