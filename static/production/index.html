@@ -3763,10 +3763,10 @@
     return hour === 24 ? 0 : hour;
   }
 
-  // Where the week list should show overdue dip batches. Day cards are
-  // unchanged (they still re-plan from the day you open). Before 5 PM Denver
-  // the batches stay on today. After that they move to the next day that
-  // still has Shape or BFP work, so a finished evening does not hide them.
+  // Next day the week list may show overdue dips. Uses both teams' schedules,
+  // never the role on screen: a Saturday with only BFP work is still open.
+  // A pending dip batch does not come through here; it stays on its own day
+  // even when that day has no Shape rows.
   function overdueDipLandingDate(anchorDate, now, shapeSchedule, bfpSchedule) {
     const stillOpen = denverHour(now) < PRODUCTION_DAY_CLOSE_HOUR;
     if (stillOpen) return anchorDate;
@@ -3782,49 +3782,65 @@
     return toDateStr(addDays(parseDate(anchorDate), 1));
   }
 
-  // Week-list counts from real today. On-time batches stay on the day
-  // scheduleDip assigned. Overdue batches are shown on the landing day
-  // above instead of on a production day that has already closed.
-  // Day cards do not read this map.
+  // What that day's dip card shows. Same split the card renders: a card is
+  // overdue only when one of its batches is overdue. A pending card (the
+  // Saturday cheese batch) is onTime and is not relocated.
+  function dipCardTallies(dateStr, report) {
+    let onTime = 0;
+    let overdue = 0;
+    let madeOnly = 0;
+    Object.keys(DIP_CONFIG).forEach((dipSku) => {
+      const planned = planDipSchedule(dipSku, dateStr, report);
+      if (!planned) return;
+      const dayBatches = planned.planSched.batches.filter((b) => b.date === dateStr);
+      if (dayBatches.length) {
+        if (dayBatches.some((b) => b.overdue)) overdue += dayBatches.length;
+        else onTime += dayBatches.length;
+      } else if (planned.todayMadeUnits > 0.01) {
+        madeOnly += Math.max(1, planned.todayMadeBatches);
+      }
+    });
+    return { onTime, overdue, madeOnly };
+  }
+
+  // Week-list counts. Each day starts as that day's own dip card, so Shape
+  // and BFP show the same lines and they match the cards. After 5 PM Denver,
+  // only today's overdue card leaves today for the next day with Shape or
+  // BFP work. Pending batches stay put. Day cards do not read this map.
   function indexDipBatches(anchorDate, now, shapeSchedule, bfpSchedule) {
     const report = getInventoryReportLocal();
+    const clock = now || new Date();
+    const stillOpen = denverHour(clock) < PRODUCTION_DAY_CLOSE_HOUR;
+    const landing = overdueDipLandingDate(anchorDate, clock, shapeSchedule || {}, bfpSchedule || {});
     const byDate = {};
-    const landing = overdueDipLandingDate(anchorDate, now || new Date(), shapeSchedule || {}, bfpSchedule || {});
-    const ensure = (ds) => {
-      if (!byDate[ds]) byDate[ds] = { batches: 0, overdue: false, made: 0 };
-      return byDate[ds];
-    };
-    const place = (ds, count, overdue) => {
-      if (!(count > 0)) return;
-      const row = ensure(ds);
-      row.batches += count;
-      row.overdue = row.overdue || !!overdue;
-    };
     const madeOn = (ds) => {
       const doneList = (productionState[ds] || {}).cheeseDone || [];
       return Math.max(0, Math.round(doneList
-        .filter(c => DIP_CONFIG[c.sku])
+        .filter((c) => DIP_CONFIG[c.sku])
         .reduce((s, c) => s + (Number(c.batches) || 0), 0)));
     };
-    Object.keys(DIP_CONFIG).forEach((dipSku) => {
-      const planned = planDipSchedule(dipSku, anchorDate, report);
-      if (!planned) return;
-      const { sched, planSched, todayMadeUnits, todayMadeBatches } = planned;
-      const dayBatches = planSched.batches.filter(b => b.date === anchorDate);
-      if (dayBatches.length) {
-        // The day card is one group: any overdue batch makes the whole
-        // "Make N batches" card overdue. Move that whole group, not only
-        // the batches whose own flag is set.
-        const overdue = dayBatches.some(b => b.overdue);
-        place(overdue ? landing : anchorDate, dayBatches.length, overdue);
-      } else if (todayMadeUnits > 0.01) {
-        place(anchorDate, Math.max(1, todayMadeBatches), false);
+    const tallies = {};
+    for (let i = 0; i < SCHEDULE_LOOKAHEAD; i++) {
+      const ds = toDateStr(addDays(parseDate(anchorDate), i));
+      tallies[ds] = dipCardTallies(ds, report);
+    }
+    const moved = (!stillOpen && landing !== anchorDate) ? (tallies[anchorDate]?.overdue || 0) : 0;
+    Object.keys(tallies).forEach((ds) => {
+      const t = tallies[ds];
+      let batches = t.onTime + t.madeOnly;
+      let overdue = false;
+      const keepOverdueHere = stillOpen || ds !== anchorDate;
+      if (keepOverdueHere) {
+        batches += t.overdue;
+        overdue = t.overdue > 0;
       }
-      sched.batches.filter(b => b.date > anchorDate).forEach((b) => {
-        place(b.date, 1, !!b.overdue);
-      });
+      if (moved > 0 && ds === landing) {
+        const extra = Math.max(0, moved - t.overdue);
+        batches += extra;
+        overdue = true;
+      }
+      if (batches > 0) byDate[ds] = { batches, overdue, made: madeOn(ds) };
     });
-    Object.keys(byDate).forEach((ds) => { byDate[ds].made = madeOn(ds); });
     return byDate;
   }
 
