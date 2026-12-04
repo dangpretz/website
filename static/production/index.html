@@ -973,6 +973,16 @@
       letter-spacing: 0.1px;
       line-height: 1.3;
     }
+    .overdue-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(196,30,30,0.12);
+      color: var(--red);
+      font: 700 11px 'Manrope', sans-serif;
+      letter-spacing: 0.1px;
+      line-height: 1.3;
+    }
 
     /* Schedule-diff toast — fired after a stock save to show the user how
        the schedule responded across days. Pure observation; doesn't modify
@@ -1352,19 +1362,20 @@
     DOUGH_AGE_WARN_DAYS, DOUGH_AGE_FAIL_DAYS,
     CHEESE_BATCH_SIZE, CHEESE_KEY, CHEESE_MAX_LEAD,
     DIP_CONFIG, DEFAULT_BOX_EXPANSIONS,
-    makeSkuMeta,
+    makeSkuMeta, resolveTraySize,
     resolveDeliveries, resolveProductionLogs,
     getInventoryReport, attributeDeliveryCoverage,
     scheduleCheese, scheduleDip, dipDeferTo,
     isShapeOnlyDelivery, isDiscontinuedDipSku, isDiscontinuedPretzelSku, unmappedDipSkus, SKU_NAMES_ES,
-  } from '../../scripts/inventory.js?v=2026-11-27-fallback-32-12';
+  } from '../../scripts/inventory.js?v=2026-12-04-tray-sizes';
   import {
     itemHasPriorityCustomer,
     orderBfpAllocation,
     orderBfpWorkQueue,
     priorityBadgeText,
+    sortOverdueFirst,
     sortPriorityCustomersFirst,
-  } from '../../scripts/priority-customers.js?v=2026-11-23-ts-priority';
+  } from '../../scripts/priority-customers.js?v=2026-12-04-overdue';
 
   // Shape-only catering + box expansion. ENABLED BY DEFAULT — catering
   // boxes (Catering: ...) and FOH Placeholder deliveries skip BFP and
@@ -1459,7 +1470,7 @@
   // skuConfig (loaded from log) overrides/extends hardcoded BATCH_SIZES.
 
   const getBatchSize    = sku => (skuConfig[sku]?.batchSize > 0 ? skuConfig[sku].batchSize : 0) || BATCH_SIZES[sku] || 0;
-  const getTraySize     = sku => (skuConfig[sku]?.traySize > 0 ? skuConfig[sku].traySize : 0) || TRAY_SIZES[sku] || 0;
+  const getTraySize     = sku => resolveTraySize(sku, skuConfig[sku]?.traySize);
   const getCaseSize     = sku => (skuConfig[sku]?.caseSize > 0 ? skuConfig[sku].caseSize : 0) || CASE_SIZES[sku] || 0;
   const isFOH           = sku => skuConfig[sku] ? skuConfig[sku].type === 'foh' : FOH_SKUS.has(sku.toLowerCase()) || FOH_SKUS.has(sku);
   const isCoating       = sku => skuConfig[sku] ? skuConfig[sku].type === 'coating' : BAKE_GROUPS.coating.includes(sku);
@@ -2116,8 +2127,28 @@
     const fohSeen       = new Set();
     const unconfigured  = new Set();
 
+    // Forward window, plus any still-unfilled order whose delivery date is
+    // already past. Those are overdue: they have to show on today.
+    const pastUnfilledBySku = {};
+    const demandDates = [];
+    const seenDemandDates = new Set();
     for (let i = 0; i <= SCHEDULE_LOOKAHEAD; i++) {
-      const delivDate = toDateStr(addDays(today, i));
+      const forwardDate = toDateStr(addDays(today, i));
+      if (!seenDemandDates.has(forwardDate)) {
+        seenDemandDates.add(forwardDate);
+        demandDates.push(forwardDate);
+      }
+    }
+    allDeliveries.forEach((delivery) => {
+      if (!delivery || !delivery.date || seenDemandDates.has(delivery.date)) return;
+      if (delivery.date >= todayStr) return;
+      if (['delivered', 'picked_up', 'cancelled'].includes(delivery.status)) return;
+      seenDemandDates.add(delivery.date);
+      demandDates.push(delivery.date);
+    });
+    demandDates.sort();
+
+    demandDates.forEach((delivDate) => {
       const dd        = parseDate(delivDate);
       const skuMap    = {};
 
@@ -2146,6 +2177,14 @@
             if (!isShapeOnly) skuMap[key].bfpPretzels += q;
             const cust = delivery.customer || delivery.location || '?';
             if (!skuMap[key].orders.includes(cust)) skuMap[key].orders.push(cust);
+            // BFP pack list: a past unfilled pretzel order, even when frozen
+            // stock already covered the bake. Shape-only stays off this list.
+            if (!isShapeOnly && delivDate < todayStr) {
+              if (!pastUnfilledBySku[key]) pastUnfilledBySku[key] = { dates: [], orders: [] };
+              const late = pastUnfilledBySku[key];
+              if (!late.dates.includes(delivDate)) late.dates.push(delivDate);
+              if (!late.orders.includes(cust)) late.orders.push(cust);
+            }
           });
         });
 
@@ -2169,7 +2208,7 @@
           batches:    0,             // display batch count (filled in after pooling)
         });
       });
-    }
+    });
 
     // Sort each SKU's items by delivery date (FIFO for inventory + completion attribution)
     Object.values(bySkuItems).forEach(arr => arr.sort((a,b) => a.deliveryDate.localeCompare(b.deliveryDate)));
@@ -2267,9 +2306,12 @@
       const morningPriority = closed || pushedPastEnd || deferElapsed;
       let window;
       if (morningPriority) {
-        // Latest of {deferTo, window start, today}, never after the ship date.
+        // Latest of {deferTo, window start, today}. A ship date that is still
+        // ahead caps the landing. A ship date that already passed stays on
+        // today — pinning the window to that past date hides the order, because
+        // the day loop starts at today.
         let landing = [deferTo, natWindow.start, todayStr].filter(Boolean).sort().pop();
-        if (landing > deliveryDate) landing = deliveryDate;
+        if (landing > deliveryDate && deliveryDate >= todayStr) landing = deliveryDate;
         window = { start: landing, end: landing };
       } else if (deferTo && deferTo > natWindow.start) {
         window = { start: deferTo, end: natWindow.end };
@@ -2289,6 +2331,7 @@
           orders: item.orders, pretzels: item.pretzels,
           isOverdue: dfr.closed,
           morningPriority: dfr.morningPriority,
+          deliveryOverdue: item.deliveryDate < todayStr,
           deferredTo: dfr.deferredTo,
         });
       }
@@ -2304,6 +2347,7 @@
           orders: item.orders, pretzels: item.pretzels,
           isOverdue: dfr.closed,
           morningPriority: dfr.morningPriority,
+          deliveryOverdue: item.deliveryDate < todayStr,
           deferredTo: dfr.deferredTo,
         });
       }
@@ -2440,6 +2484,7 @@
             existing.urgent    = existing.urgent || a.daysLeft === 0;
             existing.isOverdue = existing.isOverdue || !!a.isOverdue;
             existing.morningPriority = existing.morningPriority || !!a.morningPriority;
+            existing.deliveryOverdue = existing.deliveryOverdue || !!a.deliveryOverdue;
             if (a.deferredTo && (!existing.deferredTo || a.deferredTo > existing.deferredTo)) {
               existing.deferredTo = a.deferredTo;
             }
@@ -2452,6 +2497,7 @@
               overloaded: isOverloaded,
               isOverdue: !!a.isOverdue,
               morningPriority: !!a.morningPriority,
+              deliveryOverdue: !!a.deliveryOverdue,
               deferredTo: a.deferredTo || null,
               orders: [...a.orders],
             });
@@ -2478,6 +2524,37 @@
       shapeSchedule,
       initialDough: { ...latestInv.coldFerment },
     });
+
+    // A past unfilled order still belongs on today's BFP card when frozen
+    // stock already covered the bake, so the pack list can show it.
+    const todayBfp = bfpSchedule[todayStr] || [];
+    Object.entries(pastUnfilledBySku).forEach(([sku, info]) => {
+      let card = todayBfp.find((d) => d.sku === sku);
+      if (!card) {
+        card = {
+          sku,
+          batches: 0,
+          deliveryDates: [],
+          urgent: true,
+          overloaded: false,
+          isOverdue: true,
+          morningPriority: false,
+          deliveryOverdue: true,
+          deferredTo: null,
+          orders: [],
+        };
+        todayBfp.push(card);
+      }
+      info.dates.forEach((ds) => {
+        if (!card.deliveryDates.includes(ds)) card.deliveryDates.push(ds);
+      });
+      info.orders.forEach((name) => {
+        if (!card.orders.includes(name)) card.orders.push(name);
+      });
+      card.deliveryOverdue = true;
+      card.deliveryDates.sort();
+    });
+    if (todayBfp.length > 0) bfpSchedule[todayStr] = todayBfp;
 
     return {
       shape:        shapeSchedule,
@@ -2626,21 +2703,26 @@
     return `<div class="priority-badge-row"><span class="priority-badge">${esc(text)}</span></div>`;
   }
 
-  // In-progress stays above the other non-priority cards. On BFP, not-done
-  // priority customers render above every section so bake/freeze starts there.
+  // Unfilled orders due before today render first. On BFP, the other not-done
+  // Twisted Sugar cards then render above every remaining section.
   function renderWorkerSections(type, dateStr, items) {
+    // Unfilled orders due before today render above Twisted Sugar.
+    const late = items.filter((d) => d.deliveryOverdue && d.bucket !== 'done');
     const priority = type === 'bfp'
-      ? items.filter((d) => d.bucket !== 'done' && itemHasPriorityCustomer(d))
+      ? items.filter((d) => d.bucket !== 'done' && !d.deliveryOverdue && itemHasPriorityCustomer(d))
       : [];
     const rest = type === 'bfp'
-      ? items.filter((d) => d.bucket === 'done' || !itemHasPriorityCustomer(d))
-      : items;
+      ? items.filter((d) => !late.includes(d) && (d.bucket === 'done' || !itemHasPriorityCustomer(d)))
+      : items.filter((d) => !late.includes(d));
     const groups = {
       pending:  rest.filter(d => d.bucket === 'morning' || d.bucket === 'overdue' || d.bucket === 'pending'),
       progress: rest.filter(d => d.bucket === 'progress'),
       done:     rest.filter(d => d.bucket === 'done'),
     };
     let html = '';
+    if (late.length > 0) {
+      html += late.map(d => renderWorkerCard(type, dateStr, d)).join('');
+    }
     if (priority.length > 0) {
       html += priority.map(d => renderWorkerCard(type, dateStr, d)).join('');
     }
@@ -2848,17 +2930,21 @@
           batches: 0, needBatches: 0, madeBatches: made,
           deliveryDates: [], orders: [],
           urgent: false, isOverdue: false, overloaded: false,
-          morningPriority: false, deferredTo: null,
+          morningPriority: false, deliveryOverdue: false, deferredTo: null,
         };
       }
     });
 
+    const todayStr = toDateStr(new Date());
     const items = Object.values(itemMap)
       .filter(d => {
         // Hide cards with no actionable work today AND no progress today.
         // Prior-day work alone (e.g., yesterday finished it) doesn't justify
         // a card on today's view — there's nothing to act on.
-        return d.needBatches > 0.01 || d.madeBatches > 0.01;
+        // A past unfilled order still shows, even when the bake is already covered.
+        const late = !!d.deliveryOverdue
+          || (d.deliveryDates || []).some((ds) => ds && ds < todayStr);
+        return d.needBatches > 0.01 || d.madeBatches > 0.01 || late;
       })
       .map(d => {
         const bs    = getBatchSize(d.sku);
@@ -2886,17 +2972,25 @@
         const madeP = Math.round(d.madeBatches * bs);
         const priorMade = priorBySku[d.sku] || 0;
         const priorDate = priorLatestDate[d.sku] || null;
+        const deliveryOverdue = !!d.deliveryOverdue
+          || (d.deliveryDates || []).some((ds) => ds && ds < todayStr);
         let bucket;
-        if (madeP >= origP - 0.5 && origP > 0)  bucket = 'done';
-        else if (d.morningPriority)              bucket = 'morning'; // window past — do first thing
-        else if (d.madeBatches > 0)              bucket = 'progress';
-        else if (d.isOverdue)                    bucket = 'overdue';
-        else                                      bucket = 'pending';
-        return { ...d, bucket, totalBatches, origP, madeP, priorMade, priorDate };
+        // Delivery date before today wins the Overdue badge, including when
+        // the bake is finished or the prep window was only "morning priority".
+        if (deliveryOverdue)                         bucket = 'overdue';
+        else if (madeP >= origP - 0.5 && origP > 0)  bucket = 'done';
+        else if (d.morningPriority)                  bucket = 'morning'; // window past — do first thing
+        else if (d.madeBatches > 0)                  bucket = 'progress';
+        else if (d.isOverdue)                        bucket = 'overdue';
+        else                                          bucket = 'pending';
+        return {
+          ...d, bucket, deliveryOverdue, totalBatches, origP, madeP, priorMade, priorDate,
+        };
       });
 
     // Sort within each bucket by earliest delivery date. BFP then lifts
     // priority customers (Twisted Sugar) ahead of the other not-done cards.
+    // Overdue unfilled orders then move above that, including Twisted Sugar.
     const ordered = items.sort((a, b) => {
       const order = { morning: -1, overdue: 0, pending: 1, progress: 2, done: 3 };
       if (order[a.bucket] !== order[b.bucket]) return order[a.bucket] - order[b.bucket];
@@ -2904,7 +2998,8 @@
       const bd = b.deliveryDates[0] || '9999';
       return ad.localeCompare(bd);
     });
-    return type === 'bfp' ? orderBfpWorkQueue(ordered) : ordered;
+    const queued = type === 'bfp' ? orderBfpWorkQueue(ordered) : ordered;
+    return sortOverdueFirst(queued, todayStr);
   }
 
   // SKU card — compact "Listo" variant when complete (collapsed if not expanded).
@@ -3049,13 +3144,16 @@
       dateSet.add(todayShipStr);
       const packs = [];
       allDeliveries.forEach((deliv) => {
-        if (!dateSet.has(deliv.date)) return;
         if (['delivered','picked_up','cancelled'].includes(deliv.status)) return;
         // Shape-only deliveries (catering boxes, FOH Placeholder) leave the
         // pipeline at the dough stage — FOH bakes + boxes them fresh at
         // fulfillment. BFP doesn't pack these, so they don't belong on
         // the BFP pack list.
         if (deliv._shapeOnly) return;
+        const pastDue = !!(deliv.date && deliv.date < todayShipStr);
+        const onCard = dateSet.has(deliv.date);
+        // Today's pack list also keeps unfilled orders whose ship date has passed.
+        if (!onCard && !(pastDue && dateStr === todayShipStr)) return;
         let items = [];
         try { items = JSON.parse(deliv.lineItems || '[]'); } catch (_) {}
         items.forEach((it) => {
@@ -3081,13 +3179,14 @@
             caseSize: hasExplicitCases ? explicitCs : 0,
             caseCount: hasExplicitCases ? explicitCc : 0,
             qty,
+            overdue: pastDue,
           });
         });
       });
       // Date then customer, then priority customers (Twisted Sugar) move to
       // the top of the package queue without reshuffling either group.
       packs.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.customer.localeCompare(b.customer));
-      const orderedPacks = sortPriorityCustomersFirst(packs);
+      const orderedPacks = sortOverdueFirst(sortPriorityCustomersFirst(packs), todayShipStr);
       if (orderedPacks.length > 0) {
         const items = orderedPacks.map((p) => {
           const dateLbl = p.date ? `${fmtDay(parseDate(p.date))} ${fmtShort(parseDate(p.date))}` : '';
@@ -3122,12 +3221,14 @@
             slotsHtml = `<span class="pack-slots">${slots.join('')}</span>`;
             allPacked = packedCount >= p.caseCount;
           }
-          const liCls = allPacked ? 'all-packed' : '';
+          const liCls = [allPacked ? 'all-packed' : '', p.overdue ? 'is-overdue' : ''].filter(Boolean).join(' ');
           const packBadge = priorityBadgeText(p, appLang);
           const packBadgeHtml = packBadge ? `<span class="priority-badge">${esc(packBadge)}</span>` : '';
+          const overdueBadgeHtml = p.overdue ? `<span class="overdue-badge">${esc(t('pill_overdue'))}</span>` : '';
           return `<li class="${liCls}">
             <span class="pack-count">${esc(countLbl)}</span>
             <span class="pack-cust">${esc(p.customer)}</span>
+            ${overdueBadgeHtml}
             ${packBadgeHtml}
             <span class="pack-date">${esc(dateLbl)}</span>
             ${slotsHtml}
