@@ -1120,8 +1120,8 @@
   </div>
 
   <script type="module">
-    import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
-    import { readCachedLog, writeCachedLog, startLoadWatch } from '../../scripts/log-cache.js?v=2026-11-23-staff';
+    import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog-auth';
+    import { readCachedLog, writeCachedLog, startLoadWatch } from '../../scripts/log-cache.js?v=2026-12-04-log-cache';
     import {
       makeSkuMeta,
       resolveProductionLogs,
@@ -1140,7 +1140,7 @@
       findSameOrder,
       normalizeCustomerName as normalizeCustomer,
     } from '../../scripts/inventory.js?v=2026-11-30-same-order';
-    import { requireAccess, canEdit } from '../../scripts/staff-access.js';
+    import { requireAccess, canEdit } from '../../scripts/staff-access.js?v=2026-12-04-staff-auth';
 
     // Set once at boot from the resolved session (see the boot IIFE below).
     // Everything that renders or triggers a write checks this — false means

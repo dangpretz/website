@@ -249,10 +249,10 @@ table.list-table td{padding:8px 10px;border-bottom:1px solid var(--gray-1)}
 <div id="toast"></div>
 
 <script type="module">
-import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog-auth';
 import {
   requireAccess, canEdit, resolveStaffDirectory, clearSessionUnlock, STAFF_LOG_PATH, HUB_URL,
-} from '../../scripts/staff-access.js';
+} from '../../scripts/staff-access.js?v=2026-12-04-staff-auth';
 import { resolveDeliveries, normalizeCustomerName } from '../../scripts/inventory.js';
 import {
   resolveCommissionsConfig, resolveCommissionsLedger, processWholesaleCommissions,
@@ -409,7 +409,7 @@ async function saveSkuAlias(rawSku, connectedSku) {
   if (connectedSku === (config.connectedSkuByItem[rawSku] || '')) return; // unchanged, no write needed
   try {
     await appendLog(CONFIG_LOG_PATH, {
-      action: 'set_sku_alias', deliveryItem: rawSku, connectedSku, updatedBy: session.code, timeStamp: new Date().toISOString(),
+      action: 'set_sku_alias', deliveryItem: rawSku, connectedSku, updatedBy: session.staffRef, timeStamp: new Date().toISOString(),
     });
     toast(connectedSku ? `${rawSku} → ${connectedSku}` : `${rawSku} marked not commissioned`);
     await refreshConfig();
@@ -531,7 +531,7 @@ function bindTiersTab() {
 async function saveSkuRepVisible(sku, hidden) {
   try {
     await appendLog(CONFIG_LOG_PATH, {
-      action: 'set_sku_rep_hidden', sku, hidden, updatedBy: session.code, timeStamp: new Date().toISOString(),
+      action: 'set_sku_rep_hidden', sku, hidden, updatedBy: session.staffRef, timeStamp: new Date().toISOString(),
     });
     toast(hidden ? `${sku} hidden from reps` : `${sku} visible to reps`);
     await refreshConfig();
@@ -544,7 +544,7 @@ async function saveSkuRepVisible(sku, hidden) {
 async function saveSkuTiers(sku, tiers) {
   try {
     await appendLog(CONFIG_LOG_PATH, {
-      action: 'set_sku_tiers', sku, tiers: JSON.stringify(tiers), updatedBy: session.code, timeStamp: new Date().toISOString(),
+      action: 'set_sku_tiers', sku, tiers: JSON.stringify(tiers), updatedBy: session.staffRef, timeStamp: new Date().toISOString(),
     });
     toast(`Saved tier schedule for ${sku}`);
     delete tierDrafts[sku];
@@ -615,7 +615,7 @@ function money(n) {
 function renderPreviewTab() {
   const summary = summarizeCommissions(ledger);
   let repIds = Object.keys(summary).sort((a, b) => getRepLabel(a).localeCompare(getRepLabel(b)));
-  if (!isManager) repIds = repIds.filter((r) => r === session.code); // reps see only themselves
+  if (!isManager) repIds = repIds.filter((r) => r === session.staffRef); // reps see only themselves
   const container = document.getElementById('preview-breakdown');
   renderMonthlyBreakdown();
   if (!repIds.length) {
@@ -662,7 +662,7 @@ function renderOrderSummaryTab() {
   const dateById = Object.fromEntries(deliveries.map((d) => [d.deliveryId, d.date || '']));
   const summary = summarizeOrdersByRep(ledger.wholesale, dateById);
   let repIds = Object.keys(summary).sort((a, b) => getRepLabel(a).localeCompare(getRepLabel(b)));
-  if (!isManager) repIds = repIds.filter((r) => r === session.code);
+  if (!isManager) repIds = repIds.filter((r) => r === session.staffRef);
   if (!repIds.length) {
     container.innerHTML = `<div class="empty-hint">No orders ${isManager ? 'computed' : 'recorded for you'} yet.${isManager ? ' Orders appear here once they\'re computed on the Commission Preview tab.' : ''}</div>`;
     return;
@@ -730,7 +730,7 @@ function renderMonthlyBreakdown() {
   const { months, reps, totals } = summarizeCommissionsByMonth(ledger, deliveryDateById);
   const container = document.getElementById('monthly-breakdown');
   let cols = [...reps].sort((a, b) => getRepLabel(a).localeCompare(getRepLabel(b)));
-  if (!isManager) cols = cols.filter((r) => r === session.code); // reps: their column only
+  if (!isManager) cols = cols.filter((r) => r === session.staffRef); // reps: their column only
   if (!months.length || !cols.length) {
     container.innerHTML = `<div class="empty-hint">No commissions ${isManager ? 'computed' : 'recorded for you'} yet.</div>`;
     return;
@@ -846,7 +846,7 @@ function bindAll() {
     if (!window.confirm('Delete this event? This removes it from every rep total and the monthly breakdown.')) return;
     try {
       await appendLog(LEDGER_LOG_PATH, {
-        action: 'void_ledger', voidId: btn.dataset.voidEvent, reason: 'deleted via Event History', by: session.code, timeStamp: new Date().toISOString(),
+        action: 'void_ledger', voidId: btn.dataset.voidEvent, reason: 'deleted via Event History', by: session.staffRef, timeStamp: new Date().toISOString(),
       });
       toast('Event deleted.');
       await refreshLedger();
@@ -868,7 +868,7 @@ function bindAll() {
     }
     try {
       await appendLog(LEDGER_LOG_PATH, {
-        action: 'log_event_commission', date, label, pretzelCount, repsPresent: JSON.stringify(repsPresent), enteredBy: session.code, timeStamp: new Date().toISOString(),
+        action: 'log_event_commission', date, label, pretzelCount, repsPresent: JSON.stringify(repsPresent), enteredBy: session.staffRef, timeStamp: new Date().toISOString(),
       });
       toast('Event logged.');
       e.target.reset();
@@ -891,7 +891,7 @@ function bindAll() {
     }
     try {
       await appendLog(LEDGER_LOG_PATH, {
-        action: 'log_adjustment', repCode, amount, date, note, enteredBy: session.code, timeStamp: new Date().toISOString(),
+        action: 'log_adjustment', repCode, amount, date, note, enteredBy: session.staffRef, timeStamp: new Date().toISOString(),
       });
       toast('Adjustment logged.');
       e.target.reset();
@@ -909,7 +909,7 @@ function bindAll() {
     if (!window.confirm('Delete this adjustment? This removes it from every rep total and the monthly breakdown.')) return;
     try {
       await appendLog(LEDGER_LOG_PATH, {
-        action: 'void_ledger', voidId: btn.dataset.voidAdj, reason: 'deleted via Adjustments tab', by: session.code, timeStamp: new Date().toISOString(),
+        action: 'void_ledger', voidId: btn.dataset.voidAdj, reason: 'deleted via Adjustments tab', by: session.staffRef, timeStamp: new Date().toISOString(),
       });
       toast('Adjustment deleted.');
       await refreshLedger();
@@ -933,7 +933,7 @@ async function init() {
   session = await requireAccess('commissions-admin');
   isManager = canEdit(session, 'commissions-admin');
   await loadAll();
-  document.getElementById('identity-name').textContent = session.name || session.code;
+  document.getElementById('identity-name').textContent = session.name || session.staffRef;
 
   applyRoleVisibility();
   if (!isManager) document.querySelector('header h1').textContent = 'My Commissions';

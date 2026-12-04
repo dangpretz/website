@@ -3,7 +3,32 @@
 // dropped: the schedule never reads them, and they are most of the
 // delivery log. The fresh response still has them in memory.
 
-const PREFIX = 'dpc-log-cache:v1:';
+const PREFIX = 'dpc-log-cache:v2:';
+const LEGACY_PREFIX = 'dpc-log-cache:v1:';
+
+function storageOf(storage) {
+  if (storage) return storage;
+  try {
+    return localStorage;
+  } catch (err) {
+    return null;
+  }
+}
+
+// v1 rows were cached with staff codes in them. Drop that prefix the first
+// time this browser touches the cache.
+export function purgeLegacyLogCache(storage) {
+  const store = storageOf(storage);
+  if (!store || typeof store.length !== 'number' || typeof store.key !== 'function') return;
+  const doomed = [];
+  for (let i = 0; i < store.length; i += 1) {
+    const key = store.key(i);
+    if (key && key.indexOf(LEGACY_PREFIX) === 0) doomed.push(key);
+  }
+  doomed.forEach((key) => {
+    try { store.removeItem(key); } catch (err) { /* quota or blocked */ }
+  });
+}
 
 export function compactLogRows(rows) {
   if (!Array.isArray(rows)) return [];
@@ -15,15 +40,6 @@ export function compactLogRows(rows) {
     delete next.signatureData;
     return next;
   });
-}
-
-function storageOf(storage) {
-  if (storage) return storage;
-  try {
-    return localStorage;
-  } catch (err) {
-    return null;
-  }
 }
 
 function bytesToBase64(bytes) {
@@ -56,6 +72,7 @@ async function gunzipString(b64) {
 }
 
 export async function readCachedLog(logpath, storage) {
+  purgeLegacyLogCache(storage);
   const store = storageOf(storage);
   if (!store) return null;
   let raw;
@@ -72,6 +89,7 @@ export async function readCachedLog(logpath, storage) {
 }
 
 export async function writeCachedLog(logpath, rows, storage) {
+  purgeLegacyLogCache(storage);
   const store = storageOf(storage);
   if (!store) return false;
   const payload = JSON.stringify({

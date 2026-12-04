@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  compactLogRows, readCachedLog, writeCachedLog, startLoadWatch,
+  compactLogRows, readCachedLog, writeCachedLog, startLoadWatch, purgeLegacyLogCache,
 } from './log-cache.js';
 
 function memoryStorage() {
@@ -38,6 +38,25 @@ describe('log cache', () => {
     assert.equal(cached[0].deliveryId, 'd1');
     assert.equal(cached[0].signatureData, undefined);
     assert.equal(await readCachedLog('/dangpretz/missing', storage), null);
+  });
+
+  it('drops the previous cache prefix that held staff codes', async () => {
+    const keys = new Map();
+    const storage = {
+      get length() { return keys.size; },
+      key(index) { return [...keys.keys()][index] || null; },
+      getItem: (key) => (keys.has(key) ? keys.get(key) : null),
+      setItem: (key, value) => { keys.set(key, String(value)); },
+      removeItem: (key) => { keys.delete(key); },
+    };
+    storage.setItem('dpc-log-cache:v1:/dangpretz/production', '{"rows":[{"action":"old"}]}');
+    assert.equal(await writeCachedLog('/dangpretz/production', [{ action: 'inventory' }], storage), true);
+    assert.equal(storage.getItem('dpc-log-cache:v1:/dangpretz/production'), null);
+    const cached = await readCachedLog('/dangpretz/production', storage);
+    assert.equal(cached[0].action, 'inventory');
+    storage.setItem('dpc-log-cache:v1:/dangpretz/other', '{}');
+    purgeLegacyLogCache(storage);
+    assert.equal(storage.getItem('dpc-log-cache:v1:/dangpretz/other'), null);
   });
 
   it('returns false when storage rejects the write', async () => {

@@ -1,6 +1,6 @@
 import { toClassName } from '../../scripts/aem.js';
 // eslint-disable-next-line import/no-unresolved -- ?v= busts the cached logger module
-import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog-auth';
 
 export default function decorate(block) {
   const checklistName = toClassName(block.querySelector('h1, h2, h3').textContent);

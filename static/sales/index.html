@@ -886,11 +886,11 @@ textarea{resize:vertical;min-height:70px}
 
 
 <script type="module">
-import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog-auth';
 import {
   requireAccess, resolveStaffDirectory, clearSessionUnlock,
   STAFF_LOG_PATH, HUB_URL,
-} from '../../scripts/staff-access.js';
+} from '../../scripts/staff-access.js?v=2026-12-04-staff-auth';
 import { resolveDeliveries, normalizeCustomerName } from '../../scripts/inventory.js';
 import {
   resolveCommissionsConfig, pricingKey, resolveTierPct, collectCustomerNames, priceableSkusFor,
@@ -3750,7 +3750,7 @@ async function init() {
   // migrated tool. Resolves only once this code is actually granted
   // sales-crm access.
   const session = await requireAccess('sales-crm');
-  currentRepId = session.isManager ? 'admin' : session.code;
+  currentRepId = session.isManager ? 'admin' : session.staffRef;
   await Promise.all([loadStaffDirectory(), loadData()]);
   populateSegmentDropdowns();
   showApp();
