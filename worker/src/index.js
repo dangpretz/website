@@ -21,6 +21,7 @@ import {
   CHEESE_KEY,
   CHEESE_MAX_LEAD,
   DIP_CONFIG,
+  isDiscontinuedDipSku,
 } from '../../scripts/inventory.js';
 
 const SQUARE_BASE = 'https://connect.squareup.com/v2';
@@ -1743,6 +1744,12 @@ function buildCateringEvent({ delivery, dtstamp }) {
   return lines.join('\r\n');
 }
 
+// Retail walk-in dip demand for the FOH calendar. The shop is closed, so the
+// feed only lists dips that real planner/wholesale orders need. Flip to true
+// to add the 28-day Square walk-in average back. The feed still never lists
+// discontinued dips (honey mustard).
+const FOH_CAL_WALK_IN_ENABLED = false;
+
 async function handleFohCalendar(request, env) {
   // Pull both logs in parallel.
   const [delivRes, prodRes] = await Promise.all([
@@ -1768,12 +1775,14 @@ async function handleFohCalendar(request, env) {
   // Fail-soft: if Square errors, retail dips fall through to 0/day demand
   // (no upcoming batches scheduled until next refresh).
   let dipAvgs = {};
-  try {
-    const dipData = await fetchSquareDipConsumption(env, 28);
-    Object.entries(dipData.dips || {}).forEach(([sku, info]) => {
-      dipAvgs[sku] = Number(info.dailyAvg) || 0;
-    });
-  } catch (_) { /* best-effort */ }
+  if (FOH_CAL_WALK_IN_ENABLED) {
+    try {
+      const dipData = await fetchSquareDipConsumption(env, 28);
+      Object.entries(dipData.dips || {}).forEach(([sku, info]) => {
+        dipAvgs[sku] = Number(info.dailyAvg) || 0;
+      });
+    } catch (_) { /* best-effort */ }
+  }
   const dailyAvg = dipAvgs[CHEESE_KEY] || 0; // legacy alias for cheese-only callers
 
   const today = todayMountain();
@@ -1783,6 +1792,7 @@ async function handleFohCalendar(request, env) {
     deliveries: allDeliveries,
     inventoryReport,
     fohDailyAvg: dailyAvg,
+    walkInEnabled: FOH_CAL_WALK_IN_ENABLED,
     today,
     skuAliases: prod.skuAliases,
     deferrals: prod.deferrals,
@@ -1793,11 +1803,13 @@ async function handleFohCalendar(request, env) {
   const retailDipBatches = [];
   Object.entries(DIP_CONFIG).forEach(([dipSku, cfg]) => {
     if (dipSku === CHEESE_KEY) return; // cheese already scheduled above
+    if (isDiscontinuedDipSku(dipSku) || isDiscontinuedDipSku(cfg.label)) return;
     const sched = scheduleDip({
       dipSku,
       deliveries: allDeliveries,
       inventoryReport,
       fohDailyAvg: dipAvgs[dipSku] || 0,
+      walkInEnabled: FOH_CAL_WALK_IN_ENABLED,
       today,
       skuAliases: prod.skuAliases,
       deferrals: prod.deferrals,
@@ -1983,13 +1995,16 @@ async function collectFohCalEventList(env) {
   });
 
   let dailyAvg = 0;
-  try { dailyAvg = (await fetchSquareCheeseConsumption(env, 28)).dailyAvg || 0; } catch (_) {}
+  if (FOH_CAL_WALK_IN_ENABLED) {
+    try { dailyAvg = (await fetchSquareCheeseConsumption(env, 28)).dailyAvg || 0; } catch (_) {}
+  }
 
   const today = todayMountain();
   const cheese = scheduleCheese({
     deliveries: allDeliveries,
     inventoryReport,
     fohDailyAvg: dailyAvg,
+    walkInEnabled: FOH_CAL_WALK_IN_ENABLED,
     today,
     skuAliases: prod.skuAliases,
     deferrals: prod.deferrals,

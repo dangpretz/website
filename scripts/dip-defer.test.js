@@ -39,6 +39,7 @@ function byDate(deliveries, deferrals, foh = 0, today = '2026-11-23') {
     deliveries,
     inventoryReport: emptyReport,
     fohDailyAvg: foh,
+    walkInEnabled: foh > 0, // these cases model walk-in demand on
     today,
     skuAliases: {},
     deferrals,

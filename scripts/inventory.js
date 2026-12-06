@@ -55,6 +55,12 @@ export const DOUGH_AGE_FAIL_DAYS = 6; // red banner — discard or use today
 //   - all dips share the same FOH cheese maker (dailyCap=1 across the lane;
 //     enforcement in scheduleDip is per-SKU for now — Phase 4 cross-dip cap
 //     deferred)
+// Retail walk-in dip demand. The shop is closed, so nothing should be made
+// for walk-in sales. While false, scheduleDip adds 0 walk-in demand for every
+// dip. Set to true to turn the 28-day Square average back on (for example if
+// retail reopens for a weekend). The /dip-consumption reads stay either way.
+export const WALK_IN_DIP_DEMAND_ENABLED = false;
+
 export const DIP_CONFIG = {
   '3oz cheese dip': {
     key: 'cheese',
@@ -72,6 +78,7 @@ export const DIP_CONFIG = {
   },
   'hot ranch dip': {
     key: 'hot-ranch',
+    orderDriven: true, // made only for planner/wholesale orders while walk-in demand is off
     emoji: '🌶',
     label: 'hot ranch',
     minLead: 1,
@@ -85,6 +92,7 @@ export const DIP_CONFIG = {
   },
   'sweet cream dip': {
     key: 'sweet-cream',
+    orderDriven: true, // made only for planner/wholesale orders while walk-in demand is off
     emoji: '🥛',
     label: 'sweet cream',
     minLead: 1,
@@ -98,6 +106,7 @@ export const DIP_CONFIG = {
   },
   'house mustard dip': {
     key: 'house-mustard',
+    orderDriven: true, // made only for planner/wholesale orders while walk-in demand is off
     emoji: '💛',
     label: 'house mustard',
     minLead: 1,
@@ -110,6 +119,18 @@ export const DIP_CONFIG = {
     squareModifiers: [/^house\s*mustard$/i],
   },
 };
+
+// True when this dip is made only for real orders. Cheese is not listed:
+// it keeps its always-on Dips card.
+export function dipIsOrderDriven(dipSku) {
+  return !WALK_IN_DIP_DEMAND_ENABLED && !!DIP_CONFIG[dipSku]?.orderDriven;
+}
+
+// Order-driven dips with nothing on hand get no card unless a batch is
+// coming up. Cups still on hand stay on the stocked card so they can be tapped.
+export function hideOrderDrivenDipCard(dipSku, onHand) {
+  return dipIsOrderDriven(dipSku) && !(Number(onHand) > 0);
+}
 
 // Honey mustard was discontinued 2026-11-23. It stays out of DIP_CONFIG so
 // nothing schedules a batch. Old log rows still name the SKU; callers match
@@ -1705,6 +1726,9 @@ function addDaysISO(s, n) {
  * @param {Array}  args.deliveries          Resolved deliveries (active + confirmed).
  * @param {Object} args.inventoryReport     From getInventoryReport.
  * @param {number} args.fohDailyAvg         Average FOH walk-in units/day for this dip (Square).
+ *   Only used when walk-in demand is on (WALK_IN_DIP_DEMAND_ENABLED, or
+ *   args.walkInEnabled); otherwise walk-in demand is 0.
+ * @param {boolean} [args.walkInEnabled]    Override WALK_IN_DIP_DEMAND_ENABLED.
  * @param {string} args.today               'YYYY-MM-DD' (Mountain TZ).
  * @param {Object} args.skuAliases          From resolveProductionLogs.
  * @param {Object} [args.deferrals]         From resolveProductionLogs. A dips
@@ -1738,6 +1762,7 @@ export function dipDeferTo(deferrals, dipSku, delivery) {
 
 export function scheduleDip({
   dipSku, deliveries, inventoryReport, fohDailyAvg, today, skuAliases, deferrals = null, lookaheadDays = 14,
+  walkInEnabled = WALK_IN_DIP_DEMAND_ENABLED,
 }) {
   const cfg = DIP_CONFIG[dipSku];
   // FOH-only dips (e.g. portion-served dangerous/sweet cream dips) aren't
@@ -1755,7 +1780,7 @@ export function scheduleDip({
       fohDailyAvg: Math.max(0, Number(fohDailyAvg) || 0),
     };
   }
-  const dailyAvg = Math.max(0, Number(fohDailyAvg) || 0);
+  const dailyAvg = walkInEnabled ? Math.max(0, Number(fohDailyAvg) || 0) : 0;
   // Look further than the user-visible horizon so the algorithm "sees" deliveries
   // whose window straddles the edge (e.g. a delivery on day 16 has a window
   // ending on day 14, which we still need to plan for).
@@ -1957,6 +1982,13 @@ export function scheduleCheese(args) {
 }
 
 export const CHEESE_KEY = CHEESE_SKU_KEY; // exported for callers that need the canonical SKU name
+
+// FOH/DAY and RUNWAY on the cheese stocked card are the 28-day Square
+// average. Christkindlmarkt sales inflate that number, so both stay off
+// the card while walk-in demand is off. Other dips keep the figures.
+export function hideCheeseWalkInMetrics(dipSku) {
+  return !WALK_IN_DIP_DEMAND_ENABLED && dipSku === CHEESE_KEY;
+}
 
 // ─── INGREDIENT INVENTORY: RECIPE CONSUMPTION + STOCK ─────────────────────────
 // The ingredient-inventory pages (static/inventory/, static/inventory-forecast/)
