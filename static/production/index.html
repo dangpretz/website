@@ -1356,8 +1356,8 @@
     resolveDeliveries, resolveProductionLogs,
     getInventoryReport, attributeDeliveryCoverage,
     scheduleCheese, scheduleDip, dipDeferTo,
-    isShapeOnlyDelivery, dipIsOrderDriven, isDiscontinuedDipSku, isDiscontinuedPretzelSku, unmappedDipSkus, SKU_NAMES_ES,
-  } from '../../scripts/inventory.js?v=2026-12-04-walkin-off';
+    isShapeOnlyDelivery, hideOrderDrivenDipCard, hideCheeseWalkInMetrics, isDiscontinuedDipSku, isDiscontinuedPretzelSku, unmappedDipSkus, SKU_NAMES_ES,
+  } from '../../scripts/inventory.js?v=2026-12-06-walkin-cards';
   import {
     itemHasPriorityCustomer,
     orderBfpAllocation,
@@ -3863,10 +3863,15 @@
     if (!planned) return '';
     const { cfg, dailyAvg, sched, planSched, todayMadeUnits, todayMadeBatches } = planned;
 
+    const onHand = (report.effective.coldFerment[dipSku] || 0)
+      + (report.effective.frozen[dipSku] || 0)
+      + (report.effective.onHand?.[dipSku] || 0);
+
     // Hot ranch, house mustard and sweet cream are order-driven while walk-in
     // demand is off. With no order batch, nothing made today and nothing
-    // upcoming, they get no card (not even a "stocked" one).
-    if (dipIsOrderDriven(dipSku) && !sched.batches.length && !planSched.batches.length
+    // upcoming, they get no card. Leftover cups (on hand above 0) stay on
+    // the stocked card so they can be tapped.
+    if (hideOrderDrivenDipCard(dipSku, onHand) && !sched.batches.length && !planSched.batches.length
       && !(todayMadeUnits > 0.01)) return '';
 
     const dayBatches = planSched.batches.filter(b => b.date === dateStr);
@@ -3898,10 +3903,6 @@
       count: Math.max(1, todayMadeBatches),
       madeOnly: true,
     } : null);
-
-    const onHand = (report.effective.coldFerment[dipSku] || 0)
-      + (report.effective.frozen[dipSku] || 0)
-      + (report.effective.onHand?.[dipSku] || 0);
 
     let todayHtml = '';
     if (todayBatch) {
@@ -3960,10 +3961,25 @@
       // No-batch-needed card uses the same wcard chrome as the batch-needed
       // case so all 5 dip cards align visually. Green stripe + "✅ Stocked"
       // pill make it obvious at a glance which dips are good to go.
-      const runwayDays = dailyAvg > 0 ? Math.round(onHand / dailyAvg) : null;
-      const runwayLabel = runwayDays != null
-        ? `${runwayDays} ${appLang === 'es' ? 'días' : 'days'}`
-        : '—';
+      // Cheese FOH/DAY and RUNWAY are the 28-day Square average. Hide both
+      // while walk-in demand is off so Christkindlmarkt sales don't inflate
+      // the stocked card. ON HAND stays tappable.
+      let walkInMetrics = '';
+      if (!hideCheeseWalkInMetrics(dipSku)) {
+        const runwayDays = dailyAvg > 0 ? Math.round(onHand / dailyAvg) : null;
+        const runwayLabel = runwayDays != null
+          ? `${runwayDays} ${appLang === 'es' ? 'días' : 'days'}`
+          : '—';
+        walkInMetrics = `
+            <div class="wmetric">
+              <div class="wmetric-label">${appLang === 'es' ? 'FOH / DÍA' : 'FOH / DAY'}</div>
+              <div class="wmetric-value"><strong>${dailyAvg}</strong></div>
+            </div>
+            <div class="wmetric">
+              <div class="wmetric-label">${appLang === 'es' ? 'ALCANZA' : 'RUNWAY'}</div>
+              <div class="wmetric-value"><strong>${runwayLabel}</strong></div>
+            </div>`;
+      }
       todayHtml = `
         <div class="wcard status-done" style="--wcard-stripe:#b9d4a8">
           <div class="wcard-head">
@@ -3980,14 +3996,7 @@
               <div class="wmetric-label">${appLang === 'es' ? 'INVENTARIO' : 'ON HAND'}</div>
               <div class="wmetric-value" data-onhand-edit="${esc(dipSku)}" title="${appLang === 'es' ? 'Toca para corregir' : 'Tap to fix'}" style="cursor:pointer"><strong>${Math.round(onHand)}</strong> <span style="font-size:10px;color:var(--gray-3);font-weight:normal">✎</span></div>
             </div>
-            <div class="wmetric">
-              <div class="wmetric-label">${appLang === 'es' ? 'FOH / DÍA' : 'FOH / DAY'}</div>
-              <div class="wmetric-value"><strong>${dailyAvg}</strong></div>
-            </div>
-            <div class="wmetric">
-              <div class="wmetric-label">${appLang === 'es' ? 'ALCANZA' : 'RUNWAY'}</div>
-              <div class="wmetric-value"><strong>${runwayLabel}</strong></div>
-            </div>
+            ${walkInMetrics}
           </div>
         </div>`;
     }

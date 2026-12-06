@@ -120,10 +120,16 @@ export const DIP_CONFIG = {
   },
 };
 
-// True when this dip should only appear (as a card or a make) because a real
-// order needs it. Cheese is not listed: it keeps its always-on Dips card.
+// True when this dip is made only for real orders. Cheese is not listed:
+// it keeps its always-on Dips card.
 export function dipIsOrderDriven(dipSku) {
   return !WALK_IN_DIP_DEMAND_ENABLED && !!DIP_CONFIG[dipSku]?.orderDriven;
+}
+
+// Order-driven dips with nothing on hand get no card unless a batch is
+// coming up. Cups still on hand stay on the stocked card so they can be tapped.
+export function hideOrderDrivenDipCard(dipSku, onHand) {
+  return dipIsOrderDriven(dipSku) && !(Number(onHand) > 0);
 }
 
 // Honey mustard was discontinued 2026-11-23. It stays out of DIP_CONFIG so
@@ -1976,6 +1982,13 @@ export function scheduleCheese(args) {
 }
 
 export const CHEESE_KEY = CHEESE_SKU_KEY; // exported for callers that need the canonical SKU name
+
+// FOH/DAY and RUNWAY on the cheese stocked card are the 28-day Square
+// average. Christkindlmarkt sales inflate that number, so both stay off
+// the card while walk-in demand is off. Other dips keep the figures.
+export function hideCheeseWalkInMetrics(dipSku) {
+  return !WALK_IN_DIP_DEMAND_ENABLED && dipSku === CHEESE_KEY;
+}
 
 // ─── INGREDIENT INVENTORY: RECIPE CONSUMPTION + STOCK ─────────────────────────
 // The ingredient-inventory pages (static/inventory/, static/inventory-forecast/)

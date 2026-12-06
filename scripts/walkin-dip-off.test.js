@@ -7,7 +7,8 @@ import {
 } from 'node:test';
 import worker from '../worker/src/index.js';
 import {
-  CHEESE_KEY, DIP_CONFIG, WALK_IN_DIP_DEMAND_ENABLED, dipIsOrderDriven, scheduleDip,
+  CHEESE_KEY, DIP_CONFIG, WALK_IN_DIP_DEMAND_ENABLED, dipIsOrderDriven,
+  hideCheeseWalkInMetrics, hideOrderDrivenDipCard, scheduleDip,
   unmappedDipSkus,
 } from './inventory.js';
 
@@ -63,6 +64,21 @@ describe('walk-in dip demand is off', () => {
   });
 });
 
+describe('cheese stocked card hides the inflated Square average', () => {
+  it('hides FOH/DAY and RUNWAY for cheese while walk-in demand is off', () => {
+    assert.equal(hideCheeseWalkInMetrics(CHEESE_KEY), true);
+    [RANCH, MUSTARD, SWEET].forEach((sku) => {
+      assert.equal(hideCheeseWalkInMetrics(sku), false, sku);
+    });
+  });
+
+  it('the stocked card omits those figures unless the helper says to show them', () => {
+    const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
+    assert.match(html, /hideCheeseWalkInMetrics/);
+    assert.match(html, /if \(!hideCheeseWalkInMetrics\(dipSku\)\) \{[\s\S]*FOH \/ DAY[\s\S]*RUNWAY/);
+  });
+});
+
 describe('hot ranch, house mustard and sweet cream are order-driven', () => {
   it('stay in DIP_CONFIG and are flagged order-driven', () => {
     [RANCH, MUSTARD, SWEET].forEach((sku) => {
@@ -85,9 +101,19 @@ describe('hot ranch, house mustard and sweet cream are order-driven', () => {
     assert.deepEqual(plan(SWEET, orders).batches, []);
   });
 
-  it('show nothing on the dough lists when no order uses them', () => {
+  it('hides the card only when nothing is on hand', () => {
+    [RANCH, MUSTARD, SWEET].forEach((sku) => {
+      assert.equal(hideOrderDrivenDipCard(sku, 0), true, sku);
+      assert.equal(hideOrderDrivenDipCard(sku, 0.5), false, sku);
+      assert.equal(hideOrderDrivenDipCard(sku, 8), false, sku);
+    });
+    assert.equal(hideOrderDrivenDipCard(CHEESE_KEY, 0), false);
+  });
+
+  it('keeps a stocked card for leftover cups and drops it when the count is zero', () => {
     const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
-    assert.match(html, /dipIsOrderDriven\(dipSku\) && !sched\.batches\.length && !planSched\.batches\.length/);
+    assert.match(html, /hideOrderDrivenDipCard\(dipSku, onHand\) && !sched\.batches\.length && !planSched\.batches\.length/);
+    assert.match(html, /data-onhand-edit/);
   });
 
   it('cancelled and delivered orders do not make a batch', () => {
