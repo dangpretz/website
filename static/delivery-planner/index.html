@@ -1158,9 +1158,9 @@
       createGenerationLock,
       findSameOrder,
       normalizeCustomerName as normalizeCustomer,
-      closedDayPlanForOrder,
+      closedDayBadge,
       isClosedDay,
-    } from '../../scripts/inventory.js?v=2026-12-07-closed-days';
+    } from '../../scripts/inventory.js?v=2026-12-07-next-open-day';
     import { requireAccess, canEdit } from '../../scripts/staff-access.js';
 
     // Set once at boot from the resolved session (see the boot IIFE below).
@@ -2097,13 +2097,8 @@
       return `<span class="${cls}"${titleAttr}>${label}</span>`;
     }
 
-    function closedDayFlag(row) {
-      if (!row || ['delivered', 'picked_up', 'cancelled'].includes(row.status)) return '';
-      return closedDayPlanForOrder(row).flag;
-    }
-
     function closedDayBadgeHtml(row) {
-      const flag = closedDayFlag(row);
+      const flag = closedDayBadge(row);
       if (!flag) return '';
       return `<span class="closed-day-badge" title="${escapeHtml(flag)}">${escapeHtml(flag)}</span>`;
     }
@@ -2351,11 +2346,12 @@
     function renderDailyView() {
       const dateStr = toDateStr(currentDay);
       const dayDeliveries = filterByCategory(currentDeliveries).filter((r) => (r.date || '').trim() === dateStr);
-      let html = isClosedDay(dateStr) ? '<p class="day-closed-note">Closed</p>' : '';
+      const closedNote = isClosedDay(dateStr) ? '<p class="day-closed-note">Closed</p>' : '';
+      let html = closedNote;
       if (dayDeliveries.length === 0) {
-        html = '<div class="week-empty">No deliveries or pickups for this day.</div>';
+        html += '<div class="week-empty">No deliveries or pickups for this day.</div>';
       } else {
-        html = '<div class="daily-list">' + dayDeliveries.map((row) => renderDailyCard(row)).join('') + '</div>';
+        html += '<div class="daily-list">' + dayDeliveries.map((row) => renderDailyCard(row)).join('') + '</div>';
       }
       // Inline daily totals
       const byDate = totalsByDateFromDeliveries(dayDeliveries);
@@ -2398,7 +2394,7 @@
         // One line per order, customer name only — the point of month view is a fast visual scan, not detail
         const chipsHtml = shown.map((row) => {
           const category = (row.orderCategory || '').toLowerCase();
-          const closedFlag = closedDayFlag(row);
+          const closedFlag = closedDayBadge(row);
           const chipClass = `${category === 'event' ? ' month-order-chip-event' : category === 'catering' ? ' month-order-chip-catering' : ''}${closedFlag ? ' month-order-chip-closed' : ''}`;
           const customer = row.customer || row.location || '—';
           const chipTitle = closedFlag ? `${customer} — ${closedFlag}` : customer;

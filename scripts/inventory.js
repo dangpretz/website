@@ -803,6 +803,43 @@ export function closedDayPlanForOrder(order, laneSpecs) {
 }
 
 /**
+ * Badge text for one order. Delivered, picked-up, and cancelled orders
+ * stay quiet. BUFFER on a closed day stays quiet. A one-off and a standing
+ * order use the same words. Does not change the order.
+ */
+export function closedDayBadge(order) {
+  if (!order) return '';
+  const status = String(order.status || '').trim();
+  if (['delivered', 'picked_up', 'cancelled'].includes(status)) return '';
+  return closedDayPlanForOrder(order).flag;
+}
+
+/**
+ * Shape or bake collapsed onto one day (overdue, or deferred onto a
+ * closure). If that day is open, keep it. If it is closed, move the make
+ * to the next open day that is still before the ship date. The ship date
+ * itself is not a make-day and is never rewritten.
+ *
+ * @returns {{ date: string, flag: string }}
+ *   date is the open make-day, or '' when none is left before the ship date.
+ *   flag is CLOSED_DAY_PRODUCTION only in that empty case.
+ */
+export function relocateClosedMakeDay(landing, shipDate) {
+  const day = String(landing || '').slice(0, 10);
+  const ship = String(shipDate || '').slice(0, 10);
+  if (!day) return { date: '', flag: '' };
+  if (!isClosedDay(day)) return { date: day, flag: '' };
+  let cursor = shiftISODate(day, 1);
+  let guard = 0;
+  while (ship && cursor < ship && guard < 400) {
+    if (!isClosedDay(cursor)) return { date: cursor, flag: '' };
+    cursor = shiftISODate(cursor, 1);
+    guard += 1;
+  }
+  return { date: '', flag: CLOSED_DAY_PRODUCTION };
+}
+
+/**
  * Expand catering-box line items into their constituent pretzel/dip SKUs.
  * Pure function. Lookups: skuConfig[box].expandsTo first, then DEFAULT_BOX_EXPANSIONS.
  * Boxes with no mapping pass through unchanged (manager sees them as

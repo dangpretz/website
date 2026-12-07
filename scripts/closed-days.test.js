@@ -10,10 +10,12 @@ import {
   CLOSED_DAYS,
   SHAPE_MAX_LEAD,
   SHAPE_MIN_LEAD,
+  closedDayBadge,
   closedDayPlanForOrder,
   isClosedDay,
   openProductionDates,
   planRecurringOccurrence,
+  relocateClosedMakeDay,
   scheduleDip,
 } from './inventory.js';
 
@@ -245,25 +247,114 @@ describe('scheduleDip closed days', () => {
   });
 });
 
+describe('a closure in the middle of the lead window', () => {
+  it('a 12/28 delivery skips 12/24 and 12/25 and lands on open days', () => {
+    const order = standing('2026-12-28');
+    const before = JSON.stringify(order);
+    const plan = closedDayPlanForOrder(order);
+    assert.equal(plan.schedule, true);
+    assert.equal(plan.flag, '');
+    assert.equal(JSON.stringify(order), before);
+    assert.equal(order.date, '2026-12-28');
+    ['shape', 'bfp'].forEach((lane) => {
+      assert.ok(plan.lanes[lane].length > 0, lane);
+      assert.equal(plan.lanes[lane].includes('2026-12-24'), false, lane);
+      assert.equal(plan.lanes[lane].includes('2026-12-25'), false, lane);
+      assert.ok(plan.lanes[lane].every((day) => !isClosedDay(day)), lane);
+    });
+    // Shape is 12/21–12/26 with the two closures removed. Bake is 12/25–12/27.
+    assert.deepEqual(plan.lanes.shape, ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-26']);
+    assert.deepEqual(plan.lanes.bfp, ['2026-12-26', '2026-12-27']);
+  });
+});
+
+describe('shape or bake deferred or overdue onto a closed day', () => {
+  it('moves to the next open day before the ship date', () => {
+    // 12/24 and 12/25 are closed. The next open day before a 12/28 ship is 12/26.
+    ['2026-12-24', '2026-12-25'].forEach((landing) => {
+      const moved = relocateClosedMakeDay(landing, '2026-12-28');
+      assert.equal(moved.date, '2026-12-26', landing);
+      assert.equal(moved.flag, '', landing);
+      assert.equal(isClosedDay(moved.date), false);
+    });
+    // New Year's Day, ship on the 4th: make it on the 2nd.
+    const newYear = relocateClosedMakeDay('2027-01-01', '2027-01-04');
+    assert.equal(newYear.date, '2027-01-02');
+    assert.equal(newYear.flag, '');
+    // An open landing stays put.
+    const open = relocateClosedMakeDay('2026-12-23', '2026-12-28');
+    assert.equal(open.date, '2026-12-23');
+    assert.equal(open.flag, '');
+  });
+
+  it('flags only when no open day is left before the ship date', () => {
+    // 12/26 is the ship date, so it is not a make-day. 12/25 is also closed.
+    ['2026-12-24', '2026-12-25'].forEach((landing) => {
+      const moved = relocateClosedMakeDay(landing, '2026-12-26');
+      assert.equal(moved.date, '', landing);
+      assert.equal(moved.flag, CLOSED_DAY_PRODUCTION, landing);
+      assert.equal(moved.flag, 'production lands on closed day', landing);
+    });
+    const onShip = relocateClosedMakeDay('2026-12-25', '2026-12-25');
+    assert.equal(onShip.date, '');
+    assert.equal(onShip.flag, CLOSED_DAY_PRODUCTION);
+  });
+});
+
+describe('closed-day badge', () => {
+  it('badges a one-off order on a closed day', () => {
+    const order = {
+      deliveryId: 'one-off',
+      date: '2026-12-25',
+      customer: 'Cafe Wholesale',
+      orderCategory: 'wholesale',
+      status: 'scheduled',
+      lineItems: JSON.stringify([{ sku: '10oz plain', quantity: 12, caseSize: 12, caseCount: 1 }]),
+    };
+    const before = JSON.stringify(order);
+    assert.equal(order.recurrenceId, undefined);
+    assert.equal(closedDayBadge(order), CLOSED_DAY_NEEDS_DATE);
+    assert.equal(closedDayBadge(order), 'Needs new date: closed day');
+    assert.equal(JSON.stringify(order), before);
+    assert.equal(order.date, '2026-12-25');
+    assert.equal(JSON.parse(order.lineItems)[0].caseCount, 1);
+  });
+
+  it('does not badge delivered, picked-up, or cancelled orders', () => {
+    ['delivered', 'picked_up', 'cancelled'].forEach((status) => {
+      const order = standing('2026-12-24');
+      order.status = status;
+      assert.equal(closedDayBadge(order), '', status);
+      assert.equal(order.date, '2026-12-24');
+    });
+  });
+});
+
 describe('planner pages surface the flag', () => {
   const production = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
   const planner = readFileSync(new URL('../static/delivery-planner/index.html', import.meta.url), 'utf8');
 
   it('the production scheduler skips closed days and does not invent a new ship date', () => {
-    assert.match(production, /inventory\.js\?v=2026-12-07-closed-days/);
+    assert.match(production, /inventory\.js\?v=2026-12-07-next-open-day/);
     assert.match(production, /closedDayPlanForOrder\(delivery\)/);
     assert.match(production, /if \(!plan\.schedule\) return/);
     assert.match(production, /if \(isClosedDay\(dayStr\)\) continue/);
     assert.match(production, /openProductionDates\(delivDate, SHAPE_MIN_LEAD, SHAPE_MAX_LEAD\)/);
+    assert.match(production, /relocateClosedMakeDay\(window\.start, deliveryDate\)/);
     assert.match(production, /week-row-flag/);
+    assert.equal(production.includes('windowIsClosedDay'), false);
     assert.equal(production.includes('const SHAPE_MIN_LEAD'), false);
   });
 
-  it('the delivery planner badges the order and the week list', () => {
-    assert.match(planner, /inventory\.js\?v=2026-12-07-closed-days/);
+  it('the delivery planner badges the order and keeps Closed on an empty day', () => {
+    assert.match(planner, /inventory\.js\?v=2026-12-07-next-open-day/);
     assert.match(planner, /function closedDayBadgeHtml/);
+    assert.match(planner, /closedDayBadge\(row\)/);
     assert.match(planner, /closed-day-badge/);
     assert.match(planner, /isClosedDay\(dateStr\)/);
     assert.match(planner, /day-closed-note/);
+    assert.match(planner, /const closedNote = isClosedDay\(dateStr\)/);
+    assert.match(planner, /html \+= '<div class="week-empty">No deliveries or pickups for this day\.<\/div>'/);
+    assert.equal(planner.includes("html = '<div class=\"week-empty\">No deliveries or pickups for this day.</div>'"), false);
   });
 });

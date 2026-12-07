@@ -1364,7 +1364,8 @@
     SHAPE_MIN_LEAD, SHAPE_MAX_LEAD, BFP_MIN_LEAD, BFP_MAX_LEAD,
     CLOSED_DAY_PRODUCTION,
     closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
-  } from '../../scripts/inventory.js?v=2026-12-07-closed-days';
+    relocateClosedMakeDay,
+  } from '../../scripts/inventory.js?v=2026-12-07-next-open-day';
   import {
     itemHasPriorityCustomer,
     orderBfpAllocation,
@@ -2325,12 +2326,19 @@
       return { window, morningPriority, deferredTo: deferTo || null, closed };
     };
 
-    // A deferral or an already-closed window can collapse onto one day.
-    // If that day is a shop closure, do not schedule the step and do not
-    // slide the customer order onto a different date.
-    const windowIsClosedDay = (window) => window
-      && window.start === window.end
-      && isClosedDay(window.start);
+    // Overdue work, or a deferral, can collapse the window onto one day.
+    // If that day is closed, move the make to the next open day before the
+    // ship date. Flag only when no open day is left before the ship date.
+    // The ship date is not changed, and the closed day is not scheduled.
+    const settleWindow = (window, deliveryDate, orderStub) => {
+      if (!window || window.start !== window.end || !isClosedDay(window.start)) return window;
+      const moved = relocateClosedMakeDay(window.start, deliveryDate);
+      if (!moved.date) {
+        noteClosed(orderStub, moved.flag || CLOSED_DAY_PRODUCTION);
+        return null;
+      }
+      return { start: moved.date, end: moved.date };
+    };
     Object.values(bySkuItems).flat().forEach(item => {
       const orderStub = {
         date: item.deliveryDate,
@@ -2338,16 +2346,15 @@
       };
       if (item.shapeLeft > 0) {
         const dfr = applyDefer('shape', item.shapeWindow, item.deliveryDate, item.sku);
-        if (windowIsClosedDay(dfr.window)) {
-          noteClosed(orderStub, CLOSED_DAY_PRODUCTION);
-        } else {
+        const window = settleWindow(dfr.window, item.deliveryDate, orderStub);
+        if (window) {
           if (dfr.closed) overdue.push({ team: 'shape', sku: item.sku, batches: item.shapeLeft, windowEnd: item.shapeWindow.end, deliveryDate: item.deliveryDate });
           shapePool.push({
             sku: item.sku, left: item.shapeLeft, deliveryDate: item.deliveryDate,
-            window: dfr.window,
+            window,
             orders: item.orders, pretzels: item.pretzels,
             isOverdue: dfr.closed,
-            morningPriority: dfr.morningPriority,
+            morningPriority: dfr.morningPriority || window.start !== dfr.window.start,
             deferredTo: dfr.deferredTo,
           });
         }
@@ -2357,16 +2364,15 @@
         // defer. When shape slips, BFP's own window closes on a later render
         // and it surfaces as morning-priority independently.
         const dfr = applyDefer('bfp', item.bfpWindow, item.deliveryDate, item.sku);
-        if (windowIsClosedDay(dfr.window)) {
-          noteClosed(orderStub, CLOSED_DAY_PRODUCTION);
-        } else {
+        const window = settleWindow(dfr.window, item.deliveryDate, orderStub);
+        if (window) {
           if (dfr.closed) overdue.push({ team: 'bfp', sku: item.sku, batches: item.bfpLeft, windowEnd: item.bfpWindow.end, deliveryDate: item.deliveryDate });
           bfpPool.push({
             sku: item.sku, left: item.bfpLeft, deliveryDate: item.deliveryDate,
-            window: dfr.window,
+            window,
             orders: item.orders, pretzels: item.pretzels,
             isOverdue: dfr.closed,
-            morningPriority: dfr.morningPriority,
+            morningPriority: dfr.morningPriority || window.start !== dfr.window.start,
             deferredTo: dfr.deferredTo,
           });
         }
