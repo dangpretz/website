@@ -23,7 +23,12 @@ const RANCH = 'hot ranch dip';
 
 function standing(date, extra = {}) {
   const items = extra.lineItems || [
-    { sku: '10oz plain', quantity: 48, caseSize: 48, caseCount: 1 },
+    {
+      sku: '10oz plain',
+      quantity: 48,
+      caseSize: 48,
+      caseCount: 1,
+    },
   ];
   return {
     deliveryId: extra.deliveryId || '609aa536',
@@ -40,7 +45,12 @@ function standing(date, extra = {}) {
 function ranchOrder(date, customer = "Thieve's Guild") {
   return standing(date, {
     customer,
-    lineItems: [{ sku: RANCH, quantity: 10, caseSize: 1, caseCount: 10 }],
+    lineItems: [{
+      sku: RANCH,
+      quantity: 10,
+      caseSize: 1,
+      caseCount: 10,
+    }],
   });
 }
 
@@ -150,7 +160,12 @@ describe('BUFFER internal stock', () => {
     closed.forEach((date) => {
       const order = standing(date, {
         customer: 'BUFFER',
-        lineItems: [{ sku: '10oz plain', quantity: 24, caseSize: 12, caseCount: 2 }],
+        lineItems: [{
+          sku: '10oz plain',
+          quantity: 24,
+          caseSize: 12,
+          caseCount: 2,
+        }],
       });
       const before = JSON.stringify(order);
       const plan = closedDayPlanForOrder(order);
@@ -165,7 +180,12 @@ describe('BUFFER internal stock', () => {
   it('skips a BUFFER line on a closed day with no flag', () => {
     const order = standing('2026-12-25', {
       customer: 'Cafe Wholesale',
-      lineItems: [{ sku: 'BUFFER', quantity: 12, caseCount: 1, caseSize: 12 }],
+      lineItems: [{
+        sku: 'BUFFER',
+        quantity: 12,
+        caseCount: 1,
+        caseSize: 12,
+      }],
     });
     const plan = closedDayPlanForOrder(order);
     assert.equal(plan.schedule, false);
@@ -309,7 +329,12 @@ describe('closed-day badge', () => {
       customer: 'Cafe Wholesale',
       orderCategory: 'wholesale',
       status: 'scheduled',
-      lineItems: JSON.stringify([{ sku: '10oz plain', quantity: 12, caseSize: 12, caseCount: 1 }]),
+      lineItems: JSON.stringify([{
+        sku: '10oz plain',
+        quantity: 12,
+        caseSize: 12,
+        caseCount: 1,
+      }]),
     };
     const before = JSON.stringify(order);
     assert.equal(order.recurrenceId, undefined);
