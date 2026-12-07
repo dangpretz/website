@@ -406,9 +406,13 @@
     .week-row:active { background: var(--gray-1); }
     .week-row.is-today { border-left: 4px solid var(--red); padding-left: 12px; }
     .week-row.is-empty { opacity: 0.45; }
+    .week-row.is-closed { opacity: 1; border-left: 4px solid var(--red); padding-left: 12px; }
     .week-row-date { flex: 1; }
     .week-row-day { font: 700 17px 'Manrope', sans-serif; color: var(--dark); }
     .week-row-sub { font: 400 12px 'Manrope', sans-serif; color: var(--gray-4); margin-top: 3px; }
+    .week-row-flag {
+      font: 700 12px 'Manrope', sans-serif; color: #8B0000; margin-top: 4px;
+    }
     .week-row-right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
     .week-team-line { font: 600 12px 'Manrope', sans-serif; color: var(--gray-4); }
     .week-chevron { font: 400 20px 'Manrope', sans-serif; color: var(--gray-3); margin-top: 2px; }
@@ -1357,7 +1361,10 @@
     getInventoryReport, attributeDeliveryCoverage,
     scheduleCheese, scheduleDip, dipDeferTo,
     isShapeOnlyDelivery, hideOrderDrivenDipCard, hideCheeseWalkInMetrics, isDiscontinuedDipSku, isDiscontinuedPretzelSku, unmappedDipSkus, SKU_NAMES_ES,
-  } from '../../scripts/inventory.js?v=2026-12-06-walkin-cards';
+    SHAPE_MIN_LEAD, SHAPE_MAX_LEAD, BFP_MIN_LEAD, BFP_MAX_LEAD,
+    CLOSED_DAY_PRODUCTION,
+    closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
+  } from '../../scripts/inventory.js?v=2026-12-07-closed-days';
   import {
     itemHasPriorityCustomer,
     orderBfpAllocation,
@@ -1526,10 +1533,9 @@
   // One worker's daily cap. Default headcount stays 2 for Shape and BFP
   // (getWorkers), so an unset day is 16 batches. 3 workers = 24; 1 worker = 8.
   const BATCHES_PER_WORKER  = 8;   // batches per worker per day (cap)
-  const SHAPE_MIN_LEAD      = 2;   // shape must happen at least N days before delivery
-  const SHAPE_MAX_LEAD      = 7;   // shape can happen up to N days before delivery
-  const BFP_MIN_LEAD        = 1;   // BFP must happen at least N days before delivery
-  const BFP_MAX_LEAD        = 3;   // BFP can happen up to N days before delivery
+  // Shape and bake leads live in scripts/inventory.js (SHAPE_MIN_LEAD and
+  // the rest) next to CLOSED_DAYS, so the scheduler and the closed-day
+  // check share one window.
   const SCHEDULE_LOOKAHEAD  = 14;  // days of deliveries the scheduler scans
   const FORECAST_LOOKAHEAD  = 7;   // days the Stock-tab forecast looks ahead
   // Morning production starts at 8 AM. The week list treats the day as still
@@ -1551,6 +1557,9 @@
   let deferrals       = {}; // {`${team}|${sku}|${deliveryDate}`: 'YYYY-MM-DD'|''} — from defer log entries ('' = cleared)
   let latestInventoryTs = null; // ISO timestamp of latest inventory snapshot
   let schedule        = { shape: {}, bfp: {}, overdue: [], foh: [], unconfigured: [], dips: {} };
+  // Orders the scheduler refused because the delivery date, or every legal
+  // make-day, is in CLOSED_DAYS. Rendered on the week list. Dates are not moved.
+  let closedDayNotices = [];
   let currentDate     = new Date();
   let viewMode        = 'day';
 
@@ -2107,6 +2116,22 @@
    */
   function buildOptimalSchedule() {
     dipPlanCache = new Map();
+    closedDayNotices = [];
+    const seenClosed = new Set();
+    const noteClosed = (delivery, flag) => {
+      if (!flag) return;
+      const date = String(delivery.date || '').slice(0, 10);
+      const id = delivery.deliveryId || `${delivery.customer || ''}|${date}`;
+      const key = `${id}|${flag}`;
+      if (seenClosed.has(key)) return;
+      seenClosed.add(key);
+      closedDayNotices.push({
+        deliveryId: delivery.deliveryId || '',
+        customer: delivery.customer || delivery.location || '?',
+        date,
+        flag,
+      });
+    };
     const today    = new Date();
     const todayStr = toDateStr(today);
 
@@ -2118,12 +2143,19 @@
 
     for (let i = 0; i <= SCHEDULE_LOOKAHEAD; i++) {
       const delivDate = toDateStr(addDays(today, i));
-      const dd        = parseDate(delivDate);
       const skuMap    = {};
 
       allDeliveries
         .filter(d => d.date === delivDate && !['delivered','picked_up','cancelled'].includes(d.status))
         .forEach(delivery => {
+          // Standing and one-off orders share this check. A closed delivery
+          // date is not scheduled and is not moved. BUFFER lines are skipped
+          // with no flag. Shape/bake dates come back with closed days removed.
+          const plan = closedDayPlanForOrder(delivery);
+          if (plan.flag) noteClosed(delivery, plan.flag);
+          if (!plan.schedule) return;
+          const shapeDays = plan.lanes.shape || [];
+          const bfpDays = plan.lanes.bfp || [];
           let items = [];
           try { items = JSON.parse(delivery.lineItems || '[]'); } catch {}
           // Shape-only deliveries (catering boxes, FOH Placeholder) don't go
@@ -2131,6 +2163,10 @@
           const isShapeOnly = !!delivery._shapeOnly;
           items.forEach(({ sku, quantity }) => {
             if (!sku) return;
+            // A BUFFER sku is internal stock, not a pretzel to shape. A BUFFER
+            // customer on an open day still schedules; closed days already
+            // returned above with no flag.
+            if (isBufferName(sku)) return;
             let key = sku.trim();
             if (skuAliases[key]) key = skuAliases[key]; // resolve old → canonical name
             if (isFOH(key)) { fohSeen.add(key); return; }
@@ -2140,10 +2176,14 @@
             // indexDipBatches attaches them as schedule.dips for the week
             // list and the dips section. Don't run them through this pool.
             if (DIP_CONFIG[key]) return;
-            if (!skuMap[key]) skuMap[key] = { shapePretzels: 0, bfpPretzels: 0, orders: [] };
             const q = Number(quantity) || 0;
-            skuMap[key].shapePretzels += q;
-            if (!isShapeOnly) skuMap[key].bfpPretzels += q;
+            if (!(q > 0)) return;
+            const addShape = shapeDays.length > 0;
+            const addBfp = !isShapeOnly && bfpDays.length > 0;
+            if (!addShape && !addBfp) return;
+            if (!skuMap[key]) skuMap[key] = { shapePretzels: 0, bfpPretzels: 0, orders: [] };
+            if (addShape) skuMap[key].shapePretzels += q;
+            if (addBfp) skuMap[key].bfpPretzels += q;
             const cust = delivery.customer || delivery.location || '?';
             if (!skuMap[key].orders.includes(cust)) skuMap[key].orders.push(cust);
           });
@@ -2157,11 +2197,17 @@
         // before ceiling — prevents per-delivery rounding from inflating batches.
         // For shape-only deliveries (catering, FOH Placeholder), bfpLeftP < shapeLeftP
         // — we shape the dough but skip BFP since FOH bakes fresh.
+        // Drop closed days out of the lead window. The end is the latest
+        // open day, so a 12/26 delivery bakes on 12/23 instead of 12/25.
+        // If the window has no open day, this SKU is not pushed below.
+        const shapeDays = openProductionDates(delivDate, SHAPE_MIN_LEAD, SHAPE_MAX_LEAD);
+        const bfpDays = openProductionDates(delivDate, BFP_MIN_LEAD, BFP_MAX_LEAD);
+        if (!shapeDays.length && !bfpDays.length) return;
         bySkuItems[sku].push({
           sku, pretzels: data.shapePretzels, deliveryDate: delivDate,
           orders: data.orders,
-          shapeWindow: { start: toDateStr(addDays(dd, -SHAPE_MAX_LEAD)), end: toDateStr(addDays(dd, -SHAPE_MIN_LEAD)) },
-          bfpWindow:   { start: toDateStr(addDays(dd, -BFP_MAX_LEAD)),   end: toDateStr(addDays(dd, -BFP_MIN_LEAD))   },
+          shapeWindow: { start: shapeDays[0] || bfpDays[0], end: shapeDays[shapeDays.length - 1] || bfpDays[bfpDays.length - 1] },
+          bfpWindow:   { start: bfpDays[0] || shapeDays[0], end: bfpDays[bfpDays.length - 1] || shapeDays[shapeDays.length - 1] },
           shapeLeftP: data.shapePretzels, // remaining pretzel demand for shape
           bfpLeftP:   data.bfpPretzels,   // remaining pretzel demand for BFP (zero for shape-only deliveries)
           shapeLeft:  0,             // batches (filled in after pooling)
@@ -2279,33 +2325,51 @@
       return { window, morningPriority, deferredTo: deferTo || null, closed };
     };
 
+    // A deferral or an already-closed window can collapse onto one day.
+    // If that day is a shop closure, do not schedule the step and do not
+    // slide the customer order onto a different date.
+    const windowIsClosedDay = (window) => window
+      && window.start === window.end
+      && isClosedDay(window.start);
     Object.values(bySkuItems).flat().forEach(item => {
+      const orderStub = {
+        date: item.deliveryDate,
+        customer: (item.orders || []).join(', ') || '?',
+      };
       if (item.shapeLeft > 0) {
         const dfr = applyDefer('shape', item.shapeWindow, item.deliveryDate, item.sku);
-        if (dfr.closed) overdue.push({ team: 'shape', sku: item.sku, batches: item.shapeLeft, windowEnd: item.shapeWindow.end, deliveryDate: item.deliveryDate });
-        shapePool.push({
-          sku: item.sku, left: item.shapeLeft, deliveryDate: item.deliveryDate,
-          window: dfr.window,
-          orders: item.orders, pretzels: item.pretzels,
-          isOverdue: dfr.closed,
-          morningPriority: dfr.morningPriority,
-          deferredTo: dfr.deferredTo,
-        });
+        if (windowIsClosedDay(dfr.window)) {
+          noteClosed(orderStub, CLOSED_DAY_PRODUCTION);
+        } else {
+          if (dfr.closed) overdue.push({ team: 'shape', sku: item.sku, batches: item.shapeLeft, windowEnd: item.shapeWindow.end, deliveryDate: item.deliveryDate });
+          shapePool.push({
+            sku: item.sku, left: item.shapeLeft, deliveryDate: item.deliveryDate,
+            window: dfr.window,
+            orders: item.orders, pretzels: item.pretzels,
+            isOverdue: dfr.closed,
+            morningPriority: dfr.morningPriority,
+            deferredTo: dfr.deferredTo,
+          });
+        }
       }
       if (item.bfpLeft > 0) {
         // Deferring shape does NOT auto-defer BFP — each team owns its own
         // defer. When shape slips, BFP's own window closes on a later render
         // and it surfaces as morning-priority independently.
         const dfr = applyDefer('bfp', item.bfpWindow, item.deliveryDate, item.sku);
-        if (dfr.closed) overdue.push({ team: 'bfp', sku: item.sku, batches: item.bfpLeft, windowEnd: item.bfpWindow.end, deliveryDate: item.deliveryDate });
-        bfpPool.push({
-          sku: item.sku, left: item.bfpLeft, deliveryDate: item.deliveryDate,
-          window: dfr.window,
-          orders: item.orders, pretzels: item.pretzels,
-          isOverdue: dfr.closed,
-          morningPriority: dfr.morningPriority,
-          deferredTo: dfr.deferredTo,
-        });
+        if (windowIsClosedDay(dfr.window)) {
+          noteClosed(orderStub, CLOSED_DAY_PRODUCTION);
+        } else {
+          if (dfr.closed) overdue.push({ team: 'bfp', sku: item.sku, batches: item.bfpLeft, windowEnd: item.bfpWindow.end, deliveryDate: item.deliveryDate });
+          bfpPool.push({
+            sku: item.sku, left: item.bfpLeft, deliveryDate: item.deliveryDate,
+            window: dfr.window,
+            orders: item.orders, pretzels: item.pretzels,
+            isOverdue: dfr.closed,
+            morningPriority: dfr.morningPriority,
+            deferredTo: dfr.deferredTo,
+          });
+        }
       }
     });
 
@@ -2373,6 +2437,10 @@
             doughBalance[item.sku] = (doughBalance[item.sku] || 0) + (item.batches * bs);
           });
         }
+
+        // Shop is closed. Dough still rolled forward above so the next open
+        // day can bake what was shaped earlier. No shape or bake is placed.
+        if (isClosedDay(dayStr)) continue;
 
         // Eligible items: window includes today and still have work left
         const eligible = pool.filter(p =>
@@ -4977,12 +5045,17 @@
       const dayLabel  = i === 0 ? t('today_label') : i === 1 ? t('tomorrow_label') : fmtDay(d);
       const shapeText = sTotal > 0 ? `${statusIcon(sStatus)} ${t('shape_label')}: ${sTotal}` : `${statusIcon(sStatus)} ${t('shape_label')}`;
       const bfpText   = bTotal > 0 ? `${statusIcon(bStatus)} ${t('bfp_label')}: ${bTotal}` : `${statusIcon(bStatus)} ${t('bfp_label')}`;
+      const dayNotices = closedDayNotices.filter(n => n.date === ds);
+      const shopClosed = isClosedDay(ds);
+      const flagLine = dayNotices.map(n => `${n.customer}: ${n.flag}`).join(' · ');
+      const closedNote = shopClosed ? (appLang === 'es' ? ' — Cerrado' : ' — Closed') : '';
 
-      html += `<div class="week-row${ds === todayStr ? ' is-today' : ''}${isEmpty ? ' is-empty' : ''}"
+      html += `<div class="week-row${ds === todayStr ? ' is-today' : ''}${shopClosed ? ' is-closed' : ''}${isEmpty && !shopClosed && !flagLine ? ' is-empty' : ''}"
         data-goto="${esc(ds)}" role="button" tabindex="0">
         <div class="week-row-date">
           <div class="week-row-day">${esc(dayLabel)}</div>
-          <div class="week-row-sub">${esc(fmtShort(d))}${isEmpty ? ' — ' + t('no_prod_day') : ''}</div>
+          <div class="week-row-sub">${esc(fmtShort(d))}${closedNote}${isEmpty && !shopClosed ? ' — ' + t('no_prod_day') : ''}</div>
+          ${flagLine ? `<div class="week-row-flag">${esc(flagLine)}</div>` : ''}
         </div>
         <div class="week-row-right">
           ${showShape ? `<span class="week-team-line">${shapeText}</span>` : ''}
@@ -5137,8 +5210,13 @@
 
     // Worker views see no banners (calmer UX). Per-card 🌅 tag surfaces
     // past-window work for everyone.
+    const closedDayHtml = (userRole === 'manager' && closedDayNotices.length)
+      ? `<div class="alert-banner" style="background:#FCEBEB;color:#6e1e1e">${
+        closedDayNotices.map(n => `<strong>${esc(n.customer)}</strong> · ${esc(n.date)} · ${esc(n.flag)}`).join('<br>')
+      }</div>`
+      : '';
     const alertHtml = userRole === 'manager'
-      ? (agingDoughHtml + overbakeHtml + discontinuedPretzelNote() + unconfigHtml + dupHtml + unconfirmedHtml)
+      ? (closedDayHtml + agingDoughHtml + overbakeHtml + discontinuedPretzelNote() + unconfigHtml + dupHtml + unconfirmedHtml)
       : '';
     document.getElementById('alert-area').innerHTML = alertHtml;
 
