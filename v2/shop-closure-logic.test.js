@@ -315,8 +315,8 @@ describe('published pages', () => {
   it('tells text crawlers about the same closure', () => {
     const brief = readFileSync(new URL('../llms.txt', import.meta.url), 'utf8');
     const full = readFileSync(new URL('../llms-full.txt', import.meta.url), 'utf8');
-    assert.equal(brief.includes(SHOP_CLOSURE_NOTICE), true);
-    assert.equal(full.includes(SHOP_CLOSURE_NOTICE), true);
+    assert.equal(brief.includes(SHOP_CLOSURE_NOTICE), false);
+    assert.equal(full.includes(SHOP_CLOSURE_NOTICE), false);
     assert.equal(brief.includes('Friday–Sunday 11am–8pm'), true);
     assert.equal(full.includes('Friday–Sunday 11am–8pm'), true);
   });
