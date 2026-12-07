@@ -91,13 +91,13 @@ describe('hot ranch, house mustard and sweet cream are order-driven', () => {
   it('make a batch only for a real order, the day before it ships', () => {
     const orders = [
       order('m1', '2026-12-11', 'Cafe Wholesale', [{ sku: MUSTARD, quantity: 40 }]),
-      order('r1', '2026-12-24', 'Bar Wholesale', [{ sku: RANCH, quantity: 10 }]),
+      order('r1', '2026-12-18', 'Bar Wholesale', [{ sku: RANCH, quantity: 10 }]),
     ];
     const mustard = plan(MUSTARD, orders);
     assert.deepEqual(mustard.batches.map((b) => b.date), ['2026-12-10']);
     assert.equal(mustard.batches[0].covers[0].customer, 'Cafe Wholesale');
     const ranch = plan(RANCH, orders);
-    assert.deepEqual(ranch.batches.map((b) => b.date), ['2026-12-23']);
+    assert.deepEqual(ranch.batches.map((b) => b.date), ['2026-12-17']);
     assert.deepEqual(plan(SWEET, orders).batches, []);
   });
 

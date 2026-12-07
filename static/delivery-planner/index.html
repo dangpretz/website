@@ -500,6 +500,25 @@
       letter-spacing: 0.3px; text-transform: uppercase;
       vertical-align: middle;
     }
+    /* Closed-day flag. Wording stays as written so a manager can see
+       "Needs new date: closed day" or "production lands on closed day". */
+    .closed-day-badge {
+      display: inline-block; margin-left: 6px;
+      padding: 1px 6px; border-radius: 4px;
+      background: #F4C7C3; color: #6e1e1e;
+      font: 700 10px 'Manrope', sans-serif;
+      letter-spacing: 0.2px;
+      vertical-align: middle;
+    }
+    .day-closed-note {
+      display: block; margin: 0 0 10px;
+      font: 700 13px 'Manrope', sans-serif; color: #6e1e1e;
+      letter-spacing: 0.3px;
+    }
+    .day-column-header .day-closed-note {
+      margin: 4px 0 0; font-size: 11px; color: #F4C7C3;
+    }
+    .month-order-chip.month-order-chip-closed { background: #F4C7C3; color: #6e1e1e; }
 
     /* Manager: Sync from Square button */
     .sync-square-btn {
@@ -1139,7 +1158,9 @@
       createGenerationLock,
       findSameOrder,
       normalizeCustomerName as normalizeCustomer,
-    } from '../../scripts/inventory.js?v=2026-11-30-same-order';
+      closedDayBadge,
+      isClosedDay,
+    } from '../../scripts/inventory.js?v=2026-12-07-next-open-day';
     import { requireAccess, canEdit } from '../../scripts/staff-access.js';
 
     // Set once at boot from the resolved session (see the boot IIFE below).
@@ -2076,6 +2097,12 @@
       return `<span class="${cls}"${titleAttr}>${label}</span>`;
     }
 
+    function closedDayBadgeHtml(row) {
+      const flag = closedDayBadge(row);
+      if (!flag) return '';
+      return `<span class="closed-day-badge" title="${escapeHtml(flag)}">${escapeHtml(flag)}</span>`;
+    }
+
     function renderDeliveryCard(row) {
       const type = (row.type || 'delivery').toLowerCase();
       const typeLabel = type === 'pickup' ? 'Pickup' : 'Delivery';
@@ -2097,6 +2124,7 @@
       const eventBadge = isEvent ? '<span class="event-badge" title="Event order">🎪 Event</span>' : '';
       const isCatering = (row.orderCategory || '').toLowerCase() === 'catering';
       const cateringBadge = isCatering ? '<span class="catering-badge" title="Catering order — shape only, skips BFP">🥨 Catering</span>' : '';
+      const closedBadge = closedDayBadgeHtml(row);
       const isConfirmed = status === 'delivered' || status === 'picked_up';
       // Compact button label — full "Confirm Delivery" wrapped to two lines on
       // narrow columns. Type still visible via the subline + the icon.
@@ -2118,7 +2146,7 @@
       return `
         <div class="delivery-card status-${escapeHtml(status)}${cardCoverageClass(row)}" data-delivery-id="${id}">
           <div class="card-customer">
-            <span>${escapeHtml(customer)}${recurrenceHtml}${sqBadge}${eventBadge}${cateringBadge}</span>
+            <span>${escapeHtml(customer)}${recurrenceHtml}${sqBadge}${eventBadge}${cateringBadge}${closedBadge}</span>
             ${CAN_EDIT ? `<div class="overflow-wrap">
               <button type="button" class="overflow-btn" data-overflow-toggle>&#8943;</button>
               <div class="overflow-menu">
@@ -2173,10 +2201,11 @@
       const eventBadge = isEvent ? '<span class="event-badge" title="Event order">🎪 Event</span>' : '';
       const isCatering = (row.orderCategory || '').toLowerCase() === 'catering';
       const cateringBadge = isCatering ? '<span class="catering-badge" title="Catering order — shape only, skips BFP">🥨 Catering</span>' : '';
+      const closedBadge = closedDayBadgeHtml(row);
       return `
         <div class="daily-card status-${escapeHtml(status)}${cardCoverageClass(row)}" data-delivery-id="${id}">
           <div class="daily-main">
-            <div class="daily-customer">${escapeHtml(customer)}${recurrenceHtml}${sqBadge}${eventBadge}${cateringBadge}</div>
+            <div class="daily-customer">${escapeHtml(customer)}${recurrenceHtml}${sqBadge}${eventBadge}${cateringBadge}${closedBadge}</div>
             <div class="card-subline">${covBadgeHtml}<span class="type-tag">${typeLabel}</span></div>
             ${pillsHtml}
             ${contactHtml}
@@ -2293,6 +2322,7 @@
             <span class="day-name">${DAY_NAMES[dayDate.getDay()]}</span>
             <span class="day-date">${dayDate.getDate()}</span>
             <span class="delivery-count">${countLabel}</span>
+            ${isClosedDay(dateStr) ? '<span class="day-closed-note">Closed</span>' : ''}
           </div>
           ${dayDeliveries.map((row) => renderDeliveryCard(row)).join('')}
         </div>`;
@@ -2316,11 +2346,12 @@
     function renderDailyView() {
       const dateStr = toDateStr(currentDay);
       const dayDeliveries = filterByCategory(currentDeliveries).filter((r) => (r.date || '').trim() === dateStr);
-      let html = '';
+      const closedNote = isClosedDay(dateStr) ? '<p class="day-closed-note">Closed</p>' : '';
+      let html = closedNote;
       if (dayDeliveries.length === 0) {
-        html = '<div class="week-empty">No deliveries or pickups for this day.</div>';
+        html += '<div class="week-empty">No deliveries or pickups for this day.</div>';
       } else {
-        html = '<div class="daily-list">' + dayDeliveries.map((row) => renderDailyCard(row)).join('') + '</div>';
+        html += '<div class="daily-list">' + dayDeliveries.map((row) => renderDailyCard(row)).join('') + '</div>';
       }
       // Inline daily totals
       const byDate = totalsByDateFromDeliveries(dayDeliveries);
@@ -2363,9 +2394,11 @@
         // One line per order, customer name only — the point of month view is a fast visual scan, not detail
         const chipsHtml = shown.map((row) => {
           const category = (row.orderCategory || '').toLowerCase();
-          const chipClass = category === 'event' ? ' month-order-chip-event' : category === 'catering' ? ' month-order-chip-catering' : '';
+          const closedFlag = closedDayBadge(row);
+          const chipClass = `${category === 'event' ? ' month-order-chip-event' : category === 'catering' ? ' month-order-chip-catering' : ''}${closedFlag ? ' month-order-chip-closed' : ''}`;
           const customer = row.customer || row.location || '—';
-          return `<span class="month-order-chip${chipClass}" data-month-edit="${escapeHtml(row.deliveryId || '')}" title="${escapeHtml(customer)}">${escapeHtml(customer)}</span>`;
+          const chipTitle = closedFlag ? `${customer} — ${closedFlag}` : customer;
+          return `<span class="month-order-chip${chipClass}" data-month-edit="${escapeHtml(row.deliveryId || '')}" title="${escapeHtml(chipTitle)}">${escapeHtml(customer)}</span>`;
         }).join('');
         html += `<div class="month-cell${!isThisMonth ? ' other-month' : ''}${isToday ? ' today' : ''}" data-month-date="${dateStr}">
           <div class="month-cell-date">${d.getDate()}</div>

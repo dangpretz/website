@@ -45,6 +45,28 @@
 export const DOUGH_AGE_WARN_DAYS = 5; // yellow aging-dough banner threshold
 export const DOUGH_AGE_FAIL_DAYS = 6; // red banner — discard or use today
 
+// Shop closures. Full ISO dates, one entry per date — the same shape as
+// Inventory's closed_days list. Update this list each year (add the next
+// Christmas Eve, Christmas Day, and New Year's Day). Do not hardcode these
+// dates in the scheduler. Nothing here moves a customer order's date or
+// case count; the planner only refuses to schedule production and shows a flag.
+export const CLOSED_DAYS = [
+  '2026-12-24', // Christmas Eve
+  '2026-12-25', // Christmas Day
+  '2027-01-01', // New Year's Day
+];
+
+// Shape and bake lead windows. The production page reads these so a closed
+// day is dropped from the same window the scheduler already walks.
+// Shape: 2–7 days before delivery. Bake (BFP): 1–3 days before delivery.
+export const SHAPE_MIN_LEAD = 2;
+export const SHAPE_MAX_LEAD = 7;
+export const BFP_MIN_LEAD = 1;
+export const BFP_MAX_LEAD = 3;
+
+export const CLOSED_DAY_NEEDS_DATE = 'Needs new date: closed day';
+export const CLOSED_DAY_PRODUCTION = 'production lands on closed day';
+
 // FOH dip production rules — one entry per SKU made by the FOH cheese maker.
 // Lead-time: a batch must be ready ≥ minLead days before consumption, but
 // can be made up to maxLead days ahead. Past maxLead the batch goes stale.
@@ -623,6 +645,198 @@ export function isShapeOnlyDelivery(d) {
   try { items = JSON.parse(d.lineItems || '[]'); } catch (_) {}
   if (!Array.isArray(items)) return false;
   return items.some((li) => /^catering:/i.test((li.sku || li.name || '').trim()));
+}
+
+// ─── CLOSED DAYS ──────────────────────────────────────────────────────────
+// A standing wholesale order whose delivery date is in CLOSED_DAYS stays on
+// that date. Production is not scheduled, and the planner shows
+// CLOSED_DAY_NEEDS_DATE so a manager can pick a new date.
+// Shape and bake are never placed on a closed day. The lead windows above
+// already allow an earlier make-day, so the scheduler uses the latest open
+// day still inside the window. If that window has no open day left, the
+// order is flagged CLOSED_DAY_PRODUCTION and that step is not scheduled.
+// BUFFER (internal stock) lines on a closed day are skipped with no flag.
+
+export function isClosedDay(date) {
+  const day = String(date || '').slice(0, 10);
+  return CLOSED_DAYS.includes(day);
+}
+
+// "BUFFER", "BUFFER - internal stock". Not "Buffalo".
+export function isBufferName(value) {
+  return /^buffer\b/i.test(String(value || '').trim());
+}
+
+export function isBufferLine(order, line) {
+  if (isBufferName(order?.customer) || isBufferName(order?.location)) return true;
+  if (!line) return false;
+  if (isBufferName(line.sku) || isBufferName(line.name)) return true;
+  if (isBufferName(line.lineType) || isBufferName(line.kind)) return true;
+  return false;
+}
+
+function readOrderItems(order) {
+  let items = order?.lineItems;
+  if (typeof items === 'string') {
+    try { items = JSON.parse(items || '[]'); } catch { items = []; }
+  }
+  return Array.isArray(items) ? items : [];
+}
+
+export function orderIsBuffer(order) {
+  if (!order) return false;
+  if (isBufferName(order.customer) || isBufferName(order.location)) return true;
+  const items = readOrderItems(order);
+  if (!items.length) return false;
+  return items.every((li) => isBufferName(li?.sku) || isBufferName(li?.name)
+    || isBufferName(li?.lineType) || isBufferName(li?.kind));
+}
+
+function shiftISODate(iso, days) {
+  const [y, m, d] = String(iso || '').split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Open make-days for a delivery, earliest first. Closed days are left out.
+ * Empty when the delivery itself is closed, or every day in the lead
+ * window is closed. Does not rewrite the delivery.
+ */
+export function openProductionDates(deliveryDate, minLead, maxLead) {
+  const day = String(deliveryDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || isClosedDay(day)) return [];
+  const hi = Number(maxLead);
+  const lo = Number(minLead);
+  const max = Number.isFinite(hi) ? hi : 0;
+  const min = Number.isFinite(lo) ? lo : 0;
+  const from = Math.max(max, min);
+  const to = Math.min(max, min);
+  const dates = [];
+  for (let lead = from; lead >= to; lead -= 1) {
+    const prod = shiftISODate(day, -lead);
+    if (!isClosedDay(prod)) dates.push(prod);
+  }
+  return dates;
+}
+
+function lineIsBufferSku(line) {
+  return isBufferName(line?.sku) || isBufferName(line?.name)
+    || isBufferName(line?.lineType) || isBufferName(line?.kind);
+}
+
+function lanesForOrder(order) {
+  const date = String(order?.date || '').slice(0, 10);
+  const items = readOrderItems(order);
+  const lanes = {};
+  let pretzel = false;
+  items.forEach((li) => {
+    if (lineIsBufferSku(li)) return;
+    const key = String((li && (li.sku || li.name)) || '').trim();
+    if (!key) return;
+    if (DIP_CONFIG[key]) {
+      const cfg = DIP_CONFIG[key];
+      lanes[cfg.key] = openProductionDates(date, cfg.minLead, cfg.maxLead);
+      return;
+    }
+    if (isDiscontinuedDipSku(key) || isDiscontinuedPretzelSku(key)) return;
+    if (FOH_SKUS.has(key) || FOH_SKUS.has(key.toLowerCase())) return;
+    pretzel = true;
+  });
+  // No line items yet: still check shape and bake so a standing order
+  // shell cannot land production on a closed day.
+  if (pretzel || items.length === 0) {
+    lanes.shape = openProductionDates(date, SHAPE_MIN_LEAD, SHAPE_MAX_LEAD);
+    if (!isShapeOnlyDelivery(order)) {
+      lanes.bfp = openProductionDates(date, BFP_MIN_LEAD, BFP_MAX_LEAD);
+    }
+  }
+  return lanes;
+}
+
+function lanesFromSpecs(date, specs) {
+  const lanes = {};
+  (Array.isArray(specs) ? specs : []).forEach((spec) => {
+    if (!spec || !spec.name) return;
+    lanes[spec.name] = openProductionDates(date, spec.minLead, spec.maxLead);
+  });
+  return lanes;
+}
+
+/**
+ * What to do with one order around CLOSED_DAYS. Reads the order only —
+ * date and case counts stay as they are.
+ *
+ * `laneSpecs` overrides the shape/bake/dip windows ({ name, minLead, maxLead }).
+ * Omit it to use the real leads and the order's line items.
+ *
+ * @returns {{ schedule: boolean, flag: string, lanes: Object<string, string[]> }}
+ *   schedule false = do not schedule production for this order.
+ *   flag is '' , CLOSED_DAY_NEEDS_DATE, or CLOSED_DAY_PRODUCTION.
+ *   lanes[name] is the open make-days for that step (empty = do not schedule it).
+ */
+export function closedDayPlanForOrder(order, laneSpecs) {
+  const date = String(order?.date || '').slice(0, 10);
+  const buffer = orderIsBuffer(order);
+  if (!date) return { schedule: true, flag: '', lanes: {} };
+
+  if (isClosedDay(date)) {
+    return {
+      schedule: false,
+      flag: buffer ? '' : CLOSED_DAY_NEEDS_DATE,
+      lanes: {},
+    };
+  }
+
+  const lanes = Array.isArray(laneSpecs) ? lanesFromSpecs(date, laneSpecs) : lanesForOrder(order);
+  const keys = Object.keys(lanes);
+  const openKeys = keys.filter((k) => lanes[k].length > 0);
+  const blocked = keys.some((k) => lanes[k].length === 0);
+
+  if (buffer) return { schedule: openKeys.length > 0, flag: '', lanes };
+  if (blocked && openKeys.length === 0) {
+    return { schedule: false, flag: CLOSED_DAY_PRODUCTION, lanes };
+  }
+  if (blocked) return { schedule: true, flag: CLOSED_DAY_PRODUCTION, lanes };
+  return { schedule: true, flag: '', lanes };
+}
+
+/**
+ * Badge text for one order. Delivered, picked-up, and cancelled orders
+ * stay quiet. BUFFER on a closed day stays quiet. A one-off and a standing
+ * order use the same words. Does not change the order.
+ */
+export function closedDayBadge(order) {
+  if (!order) return '';
+  const status = String(order.status || '').trim();
+  if (['delivered', 'picked_up', 'cancelled'].includes(status)) return '';
+  return closedDayPlanForOrder(order).flag;
+}
+
+/**
+ * Shape or bake collapsed onto one day (overdue, or deferred onto a
+ * closure). If that day is open, keep it. If it is closed, move the make
+ * to the next open day that is still before the ship date. The ship date
+ * itself is not a make-day and is never rewritten.
+ *
+ * @returns {{ date: string, flag: string }}
+ *   date is the open make-day, or '' when none is left before the ship date.
+ *   flag is CLOSED_DAY_PRODUCTION only in that empty case.
+ */
+export function relocateClosedMakeDay(landing, shipDate) {
+  const day = String(landing || '').slice(0, 10);
+  const ship = String(shipDate || '').slice(0, 10);
+  if (!day) return { date: '', flag: '' };
+  if (!isClosedDay(day)) return { date: day, flag: '' };
+  let cursor = shiftISODate(day, 1);
+  let guard = 0;
+  while (ship && cursor < ship && guard < 400) {
+    if (!isClosedDay(cursor)) return { date: cursor, flag: '' };
+    cursor = shiftISODate(cursor, 1);
+    guard += 1;
+  }
+  return { date: '', flag: CLOSED_DAY_PRODUCTION };
 }
 
 /**
@@ -1802,11 +2016,20 @@ export function scheduleDip({
   (deliveries || []).forEach((d) => {
     if (['delivered', 'picked_up', 'cancelled'].includes(d.status)) return;
     if (!d.date || d.date < today) return;
+    // Closed delivery date: do not make the dip. Customer orders are flagged
+    // by closedDayPlanForOrder; BUFFER lines are skipped with no flag.
+    // A delivery on an open day whose only legal make-day is closed is the
+    // same: leave it out of demand so it is not pushed onto another date.
+    const closedPlan = closedDayPlanForOrder(d);
+    if (!closedPlan.schedule) return;
+    const dipLane = closedPlan.lanes[cfg.key];
+    if (dipLane && dipLane.length === 0) return;
     let lineItems = [];
     try { lineItems = JSON.parse(d.lineItems || '[]'); } catch {}
     let qtyForDip = 0;
     lineItems.forEach(({ sku, quantity }) => {
       let key = (sku || '').trim();
+      if (isBufferName(key)) return;
       if (skuAliases && skuAliases[key]) key = skuAliases[key];
       if (!key || isDiscontinuedDipSku(key)) return;
       const bulkServings = bulkCheeseDipServings(key, quantity);
@@ -1831,7 +2054,10 @@ export function scheduleDip({
     };
     // Staff moved this order's make to a later day (still before it ships).
     // It stays out of today's count and is produced on deferTo instead.
-    const deferTo = dipDeferTo(deferrals, dipSku, d);
+    // A deferral onto a closed day is ignored. The make stays on an open
+    // day inside the lead window. The order's ship date is not changed.
+    let deferTo = dipDeferTo(deferrals, dipSku, d);
+    if (deferTo && isClosedDay(deferTo)) deferTo = '';
     const deferIndex = deferTo ? indexOf(deferTo) : -1;
     const deferActive = !!deferTo && deferTo > today && deferTo < d.date
       && deferIndex >= 0 && deferIndex < dayCount;
@@ -1874,6 +2100,7 @@ export function scheduleDip({
     return { size: 'single', units: cfg.singleBatchSize };
   };
   const place = (j, overdue, demandDay, coversOverride) => {
+    if (j < 0 || j >= demand.length || isClosedDay(demand[j].date)) return false;
     const { size, units } = pickSize(-inv);
     if (!(units > 0)) return false;
     const covers = coversOverride || demand[demandDay].covers;
@@ -1904,8 +2131,12 @@ export function scheduleDip({
       // batches there until this day's deficit is covered.
       const singleDay = latest >= 0 && (latest === earliest || forcedStack.has(latest));
       if (latest >= earliest) {
+        // Walk from the latest legal day backward. Closed days are skipped
+        // so the batch lands on the previous open day still inside the
+        // lead window (the scheduler already supports that shift).
         for (let j = latest; j >= earliest; j--) {
           if (j < 0) break;
+          if (isClosedDay(demand[j].date)) continue;
           if (!singleDay && countOn(j) > 0) continue;
           placed = place(j, false, i);
           break;
@@ -1916,11 +2147,14 @@ export function scheduleDip({
       // lands here. A today-only FOH deficit (no delivery) is left for a
       // later day to place inside its own window, so retail dips don't
       // flip to "overdue" just because walk-in demand starts this morning.
+      // Never make it on a closed today — that would schedule production
+      // on a day the shop is shut.
       if (!placed && latest < 0 && !(i === 0 && demand[i].delivery <= 0)) {
-        placed = place(0, true, i);
+        if (!isClosedDay(demand[0].date)) placed = place(0, true, i);
       }
       if (!placed) {
         for (let j = 0; j < i; j++) {
+          if (isClosedDay(demand[j].date)) continue;
           if (countOn(j) === 0) {
             placed = place(j, true, i);
             break;
