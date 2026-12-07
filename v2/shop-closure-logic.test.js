@@ -171,9 +171,10 @@ describe('retail hours dates', () => {
 describe('isShopHoursText', () => {
   it('matches the seasonal sentence and older posted hours', () => {
     assert.equal(isShopHoursText(RETAIL_HOURS_NOTICE), true);
+    assert.equal(isShopHoursText('Fri–Sun 11am–6pm · Closed Mon–Thu'), true);
+    assert.equal(isShopHoursText('Friday–Sunday: 11am–6pm'), true);
+    assert.equal(isShopHoursText('Friday - Sunday 11am - 6pm'), true);
     assert.equal(isShopHoursText('Fri–Sun 11am–8pm · Closed Mon–Thu'), true);
-    assert.equal(isShopHoursText('Friday–Sunday: 11am–8pm'), true);
-    assert.equal(isShopHoursText('Friday - Sunday 11am - 8pm'), true);
     assert.equal(isShopHoursText('Closed Monday–Thursday'), false);
     assert.equal(isShopHoursText(AFTER_RETAIL_LABEL), false);
   });
@@ -260,7 +261,7 @@ describe('published pages', () => {
         '@type': 'OpeningHoursSpecification',
         dayOfWeek: ['Friday', 'Saturday', 'Sunday'],
         opens: '11:00',
-        closes: '20:00',
+        closes: '18:00',
         validThrough: '2026-12-27',
       }]);
       assert.deepEqual(node.specialOpeningHoursSpecification, [{
@@ -277,7 +278,7 @@ describe('published pages', () => {
     const home = read('index.html');
     const location = read('location.html');
     const faq = read('faq.html');
-    const hoursLead = 'Open Fri-Sun 11am-8pm through Sun, Dec 27. '
+    const hoursLead = 'Open Fri-Sun 11am-6pm through Sun, Dec 27. '
       + 'Closed Christmas Day (Fri, Dec 25). '
       + 'Our retail shop\'s last day is Sun, Dec 27;';
     [home, location, faq].forEach((html) => {
@@ -296,7 +297,7 @@ describe('published pages', () => {
     assert.equal(read('menu.html').includes('Shop closed Mon Nov 30'), false);
     const prototype = readFileSync(new URL('../index2.html', import.meta.url), 'utf8');
     assert.equal(prototype.includes('src="/v2/shop-closure.js"'), true);
-    assert.equal(prototype.includes('Open Fri-Sun 11am-8pm through Sun, Dec 27'), true);
+    assert.equal(prototype.includes('Open Fri-Sun 11am-6pm through Sun, Dec 27'), true);
     assert.equal(prototype.includes('/v2/wholesale.html'), true);
     assert.equal(prototype.includes('Shop closed Mon Nov 30'), false);
   });
@@ -315,7 +316,8 @@ describe('published pages', () => {
     });
     const signage = readFileSync(new URL('./signage/menu.html', import.meta.url), 'utf8');
     assert.equal(signage.includes('Shop closed Mon Nov 30'), false);
-    assert.equal(signage.includes('11am'), true);
+    assert.equal(signage.includes('11am-6pm'), true);
+    assert.equal(signage.includes('8pm'), false);
   });
 
   it('tells text crawlers the same retail hours and wholesale terms', () => {
@@ -330,6 +332,15 @@ describe('published pages', () => {
       assert.equal(text.includes('4-case minimum order'), true);
       assert.equal(text.includes('48-hour lead time'), true);
       assert.equal(text.includes('does not publish case packs'), false);
+      assert.equal(/11am-8pm|11am–8pm/i.test(text), false);
+    });
+  });
+
+  it('does not leave an 8pm shop close on public pages', () => {
+    ['index.html', 'location.html', 'faq.html', 'wholesale.html', 'menu.html'].forEach((name) => {
+      const html = read(name);
+      assert.equal(/11am-8pm|11am–8pm|11am&ndash;8pm/i.test(html), false, name);
+      assert.equal(html.includes('"closes": "20:00"'), false, name);
     });
   });
 });

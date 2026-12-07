@@ -1,5 +1,5 @@
 /* Retail counter hours through Sun Dec 27, 2026 (America/Denver).
-   Fri–Sun 11am–8pm until that last open day, except Christmas Day
+   Fri–Sun 11am–6pm until that last open day, except Christmas Day
    (Fri Dec 25), which is closed. After Dec 27 the seasonal hours
    notice becomes “Wholesale orders continue.” with a link to wholesale.
    Do not invent later retail hours. */
@@ -7,15 +7,15 @@
 export const RETAIL_LAST_DAY = '2026-12-27';
 export const CHRISTMAS_DAY = '2026-12-25';
 
-export const RETAIL_HOURS_NOTICE = 'Open Fri-Sun 11am-8pm through Sun, Dec 27. '
+export const RETAIL_HOURS_NOTICE = 'Open Fri-Sun 11am-6pm through Sun, Dec 27. '
   + 'Closed Christmas Day (Fri, Dec 25). '
   + 'Our retail shop\'s last day is Sun, Dec 27; wholesale orders continue.';
 
 export const AFTER_RETAIL_LABEL = 'Wholesale orders continue.';
 
 const LEGACY_CLOSURE = /Shop closed Mon Nov 30/;
-const RETAIL_SENTENCE = /Open Fri-Sun 11am-8pm through Sun, Dec 27/;
-const HOURS_TIME = /11\s*am\s*[–—-]\s*8\s*pm/i;
+const RETAIL_SENTENCE = /Open Fri-Sun 11am-6pm through Sun, Dec 27/;
+const HOURS_TIME = /11\s*am\s*[–—-]\s*[68]\s*pm/i;
 const HOURS_DAY = /fri|sunday/i;
 
 export function denverDay(date) {
