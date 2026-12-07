@@ -1,23 +1,22 @@
-/* Temporary retail closure for the Post District shop.
-   Standing Fri–Sun hours stay listed. The visible notice is shown on the
-   Salt Lake City calendar from 2026-11-30 through 2026-12-06 and removed
-   after that day. Wholesale is still open during the closure. */
+/* Retail counter hours through Sun Dec 27, 2026 (America/Denver).
+   Fri–Sun 11am–8pm until that last open day, except Christmas Day
+   (Fri Dec 25), which is closed. After Dec 27 the seasonal hours
+   notice becomes “Wholesale orders continue.” with a link to wholesale.
+   Do not invent later retail hours. */
 
-export const SHOP_CLOSURE_NOTICE = 'Shop closed Mon Nov 30 \u2013 Sun Dec 6. '
-  + 'Wholesale orders are still being taken.';
+export const RETAIL_LAST_DAY = '2026-12-27';
+export const CHRISTMAS_DAY = '2026-12-25';
 
-export const SHOP_CLOSURE_DAYS = [
-  '2026-11-30',
-  '2026-12-01',
-  '2026-12-02',
-  '2026-12-03',
-  '2026-12-04',
-  '2026-12-05',
-  '2026-12-06',
-];
+export const RETAIL_HOURS_NOTICE = 'Open Fri-Sun 11am-8pm through Sun, Dec 27. '
+  + 'Closed Christmas Day (Fri, Dec 25). '
+  + 'Our retail shop\'s last day is Sun, Dec 27; wholesale orders continue.';
 
+export const AFTER_RETAIL_LABEL = 'Wholesale orders continue.';
+
+const LEGACY_CLOSURE = /Shop closed Mon Nov 30/;
+const RETAIL_SENTENCE = /Open Fri-Sun 11am-8pm through Sun, Dec 27/;
 const HOURS_TIME = /11\s*am\s*[–—-]\s*8\s*pm/i;
-const HOURS_DAY = /fri|mon|sun/i;
+const HOURS_DAY = /fri|sunday/i;
 
 export function denverDay(date) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -28,11 +27,12 @@ export function denverDay(date) {
   }).format(date);
 }
 
-export function shopClosureActive(date) {
-  const day = denverDay(date);
-  const first = SHOP_CLOSURE_DAYS[0];
-  const last = SHOP_CLOSURE_DAYS[SHOP_CLOSURE_DAYS.length - 1];
-  return day >= first && day <= last;
+export function retailHoursActive(date) {
+  return denverDay(date) <= RETAIL_LAST_DAY;
+}
+
+export function isChristmasDay(date) {
+  return denverDay(date) === CHRISTMAS_DAY;
 }
 
 export function resolveClosureDate(override, now = new Date()) {
@@ -45,48 +45,24 @@ export function resolveClosureDate(override, now = new Date()) {
 
 export function isShopHoursText(text) {
   const value = String(text || '').replace(/\s+/g, ' ');
+  if (LEGACY_CLOSURE.test(value)) return false;
+  if (RETAIL_SENTENCE.test(value)) return true;
   return HOURS_TIME.test(value) && HOURS_DAY.test(value);
 }
 
-function noticeElement(doc) {
-  const note = doc.createElement('p');
-  note.className = 'shop-closure-notice';
-  note.textContent = SHOP_CLOSURE_NOTICE;
-  return note;
-}
-
-function pageKind(doc) {
+function wholesaleHref(doc) {
   const canonical = doc.querySelector('link[rel="canonical"]');
   const href = canonical ? canonical.getAttribute('href') || '' : '';
-  if (href.endsWith('/v2/index.html')) return 'home';
-  if (href.endsWith('/v2/location.html')) return 'location';
-  return '';
+  if (href.includes('/v2/')) return './wholesale.html';
+  return '/v2/wholesale.html';
 }
 
-function ensureBanner(doc) {
-  if (doc.querySelector('.shop-closure-banner')) return;
-  const kind = pageKind(doc);
-  if (kind !== 'home' && kind !== 'location') return;
-  const banner = doc.createElement('p');
-  banner.className = 'shop-closure-banner';
-  banner.setAttribute('role', 'status');
-  banner.textContent = SHOP_CLOSURE_NOTICE;
-  const nav = doc.querySelector('nav.site-nav');
-  if (nav) nav.insertAdjacentElement('afterend', banner);
-  else if (doc.body) doc.body.insertAdjacentElement('afterbegin', banner);
-}
-
-function ensureHoursNotices(doc) {
-  const nodes = Array.from(doc.querySelectorAll('p, a, h2, h3, li, span, div'));
-  nodes.forEach((el) => {
-    if (el.closest('.shop-closure-notice, .shop-closure-banner, script, style')) return;
-    if (!isShopHoursText(el.textContent || '')) return;
-    const childHit = Array.from(el.children).some((child) => isShopHoursText(child.textContent || ''));
-    if (childHit) return;
-    const next = el.nextElementSibling;
-    if (next && next.classList.contains('shop-closure-notice')) return;
-    el.insertAdjacentElement('afterend', noticeElement(doc));
-  });
+function fillWholesaleContinue(doc, node) {
+  node.textContent = '';
+  const link = doc.createElement('a');
+  link.setAttribute('href', wholesaleHref(doc));
+  link.textContent = AFTER_RETAIL_LABEL;
+  node.appendChild(link);
 }
 
 function hideOpenBadges(doc) {
@@ -95,21 +71,38 @@ function hideOpenBadges(doc) {
   });
 }
 
+function removeLegacyNotices(doc) {
+  Array.from(doc.querySelectorAll('.shop-closure-notice, .shop-closure-banner')).forEach((node) => {
+    node.remove();
+  });
+}
+
+function replaceSeasonalHours(doc) {
+  Array.from(doc.querySelectorAll('.shop-hours-notice')).forEach((node) => {
+    fillWholesaleContinue(doc, node);
+  });
+  const nodes = Array.from(doc.querySelectorAll('p, a, h2, h3, li, span, div'));
+  nodes.forEach((el) => {
+    if (el.closest('.shop-hours-notice, script, style')) return;
+    if (!isShopHoursText(el.textContent || '')) return;
+    const childHit = Array.from(el.children).some((child) => isShopHoursText(child.textContent || ''));
+    if (childHit) return;
+    fillWholesaleContinue(doc, el);
+  });
+}
+
 export function applyShopClosure(doc, date) {
-  let active = false;
+  let day = '';
   try {
-    active = shopClosureActive(date);
+    day = denverDay(date);
   } catch (error) {
-    // Leave any static notice in place if the clock cannot be read.
     return;
   }
-  if (!active) {
-    Array.from(doc.querySelectorAll('.shop-closure-notice, .shop-closure-banner')).forEach((node) => {
-      node.remove();
-    });
+  removeLegacyNotices(doc);
+  if (day > RETAIL_LAST_DAY) {
+    replaceSeasonalHours(doc);
+    hideOpenBadges(doc);
     return;
   }
-  ensureBanner(doc);
-  ensureHoursNotices(doc);
-  hideOpenBadges(doc);
+  if (day === CHRISTMAS_DAY) hideOpenBadges(doc);
 }

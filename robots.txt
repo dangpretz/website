@@ -4,4 +4,8 @@ Disallow: /static/
 Disallow: /v2/signage/
 Disallow: /v2/sales/
 
+# /v2/sitemap.xml is the page list (39 URLs). sitemap-index.xml points at it.
+# Helix still renders /sitemap.xml from the empty content-bus sitemap.json
+# until that path is a published content document or a redirect.
 Sitemap: https://www.dangerouspretzel.com/sitemap-index.xml
+Sitemap: https://www.dangerouspretzel.com/v2/sitemap.xml

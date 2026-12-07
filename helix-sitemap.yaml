@@ -1,0 +1,6 @@
+# Public pages are HTML on the code bus. The hand-maintained list is
+# /v2/sitemap.xml (39 URLs). There is no query index, so the content-bus
+# sitemap.json sheet is empty and Helix renders /sitemap.xml as an empty
+# urlset from that sheet. This index is what /sitemap-index.xml serves.
+index:
+  - /v2/sitemap.xml
