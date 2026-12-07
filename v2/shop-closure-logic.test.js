@@ -175,6 +175,7 @@ describe('isShopHoursText', () => {
     assert.equal(isShopHoursText('Friday–Sunday: 11am–6pm'), true);
     assert.equal(isShopHoursText('Friday - Sunday 11am - 6pm'), true);
     assert.equal(isShopHoursText('Fri–Sun 11am–8pm · Closed Mon–Thu'), true);
+    assert.equal(isShopHoursText('Fri & Sat 11am-7pm, Sun 11am-6pm'), true);
     assert.equal(isShopHoursText('Closed Monday–Thursday'), false);
     assert.equal(isShopHoursText(AFTER_RETAIL_LABEL), false);
   });
@@ -257,13 +258,22 @@ describe('published pages', () => {
       const nodes = storeNodes(read(name));
       assert.equal(nodes.length, 1, name);
       const [node] = nodes;
-      assert.deepEqual(node.openingHoursSpecification, [{
-        '@type': 'OpeningHoursSpecification',
-        dayOfWeek: ['Friday', 'Saturday', 'Sunday'],
-        opens: '11:00',
-        closes: '18:00',
-        validThrough: '2026-12-27',
-      }]);
+      assert.deepEqual(node.openingHoursSpecification, [
+        {
+          '@type': 'OpeningHoursSpecification',
+          dayOfWeek: ['Friday', 'Saturday'],
+          opens: '11:00',
+          closes: '19:00',
+          validThrough: '2026-12-27',
+        },
+        {
+          '@type': 'OpeningHoursSpecification',
+          dayOfWeek: ['Sunday'],
+          opens: '11:00',
+          closes: '18:00',
+          validThrough: '2026-12-27',
+        },
+      ]);
       assert.deepEqual(node.specialOpeningHoursSpecification, [{
         '@type': 'OpeningHoursSpecification',
         opens: '00:00',
@@ -278,11 +288,12 @@ describe('published pages', () => {
     const home = read('index.html');
     const location = read('location.html');
     const faq = read('faq.html');
-    const hoursLead = 'Open Fri-Sun 11am-6pm through Sun, Dec 27. '
+    const hoursLead = 'Open Fri & Sat 11am-7pm, Sun 11am-6pm through Sun, Dec 27. '
       + 'Closed Christmas Day (Fri, Dec 25). '
       + 'Our retail shop\'s last day is Sun, Dec 27;';
     [home, location, faq].forEach((html) => {
       assert.equal(html.includes(hoursLead), true);
+      assert.equal(html.includes('Fri-Sun 11am-6pm'), false);
       assert.equal(html.includes('Shop closed Mon Nov 30'), false);
       assert.equal(html.includes('Fri–Sun 11am–8pm · Closed Mon–Thu'), false);
     });
@@ -297,7 +308,11 @@ describe('published pages', () => {
     assert.equal(read('menu.html').includes('Shop closed Mon Nov 30'), false);
     const prototype = readFileSync(new URL('../index2.html', import.meta.url), 'utf8');
     assert.equal(prototype.includes('src="/v2/shop-closure.js"'), true);
-    assert.equal(prototype.includes('Open Fri-Sun 11am-6pm through Sun, Dec 27'), true);
+    assert.equal(
+      prototype.includes('Open Fri & Sat 11am-7pm, Sun 11am-6pm through Sun, Dec 27'),
+      true,
+    );
+    assert.equal(prototype.includes('Fri-Sun 11am-6pm'), false);
     assert.equal(prototype.includes('/v2/wholesale.html'), true);
     assert.equal(prototype.includes('Shop closed Mon Nov 30'), false);
   });
@@ -316,7 +331,11 @@ describe('published pages', () => {
     });
     const signage = readFileSync(new URL('./signage/menu.html', import.meta.url), 'utf8');
     assert.equal(signage.includes('Shop closed Mon Nov 30'), false);
-    assert.equal(signage.includes('11am-6pm'), true);
+    assert.equal(
+      signage.includes('Open Fri & Sat 11am-7pm, Sun 11am-6pm through Sun, Dec 27'),
+      true,
+    );
+    assert.equal(signage.includes('Fri-Sun 11am-6pm'), false);
     assert.equal(signage.includes('8pm'), false);
   });
 
@@ -325,6 +344,7 @@ describe('published pages', () => {
     const full = readFileSync(new URL('../llms-full.txt', import.meta.url), 'utf8');
     [brief, full].forEach((text) => {
       assert.equal(text.includes(RETAIL_HOURS_NOTICE), true);
+      assert.equal(text.includes('Fri-Sun 11am-6pm'), false);
       assert.equal(text.includes('Shop closed Mon Nov 30'), false);
       assert.equal(text.includes('Friday–Sunday 11am–8pm. Closed Monday–Thursday'), false);
       assert.equal(text.includes('7 oz pretzels: 32 per case (8 bags of 4)'), true);
@@ -340,6 +360,7 @@ describe('published pages', () => {
     ['index.html', 'location.html', 'faq.html', 'wholesale.html', 'menu.html'].forEach((name) => {
       const html = read(name);
       assert.equal(/11am-8pm|11am–8pm|11am&ndash;8pm/i.test(html), false, name);
+      assert.equal(html.includes('Fri-Sun 11am-6pm'), false, name);
       assert.equal(html.includes('"closes": "20:00"'), false, name);
     });
   });
