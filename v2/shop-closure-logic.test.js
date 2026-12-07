@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
-  SHOP_CLOSURE_DAYS,
-  SHOP_CLOSURE_NOTICE,
+  AFTER_RETAIL_LABEL,
+  CHRISTMAS_DAY,
+  RETAIL_HOURS_NOTICE,
+  RETAIL_LAST_DAY,
   applyShopClosure,
+  isChristmasDay,
   isShopHoursText,
   resolveClosureDate,
-  shopClosureActive,
+  retailHoursActive,
 } from './shop-closure-logic.js';
 
 function matchesSelector(el, selector) {
@@ -144,31 +147,36 @@ function notices(doc) {
   return doc.querySelectorAll('.shop-closure-notice, .shop-closure-banner');
 }
 
-describe('shop closure dates', () => {
-  it('uses the Salt Lake City calendar, including the last evening', () => {
-    assert.equal(shopClosureActive(new Date('2026-11-30T06:59:00.000Z')), false);
-    assert.equal(shopClosureActive(new Date('2026-11-30T07:00:00.000Z')), true);
-    assert.equal(shopClosureActive(new Date('2026-12-07T06:59:00.000Z')), true);
-    assert.equal(shopClosureActive(new Date('2026-12-07T07:00:00.000Z')), false);
+describe('retail hours dates', () => {
+  it('keeps the seasonal hours through the last Sunday evening in Salt Lake City', () => {
+    assert.equal(retailHoursActive(new Date('2026-12-11T18:00:00.000Z')), true);
+    assert.equal(retailHoursActive(new Date('2026-12-28T06:59:00.000Z')), true);
+    assert.equal(retailHoursActive(new Date('2026-12-28T07:00:00.000Z')), false);
+    assert.equal(isChristmasDay(new Date('2026-12-25T18:00:00.000Z')), true);
+    assert.equal(isChristmasDay(new Date('2026-12-26T18:00:00.000Z')), false);
+    assert.equal(RETAIL_LAST_DAY, '2026-12-27');
+    assert.equal(CHRISTMAS_DAY, '2026-12-25');
   });
 
   it('accepts an explicit clock and ignores a bad one', () => {
-    const fallback = new Date('2026-12-07T18:00:00.000Z');
+    const fallback = new Date('2026-12-28T18:00:00.000Z');
     assert.equal(
-      shopClosureActive(resolveClosureDate('2026-12-04T18:00:00.000Z', fallback)),
+      retailHoursActive(resolveClosureDate('2026-12-18T18:00:00.000Z', fallback)),
       true,
     );
-    assert.equal(shopClosureActive(resolveClosureDate('not-a-date', fallback)), false);
+    assert.equal(retailHoursActive(resolveClosureDate('not-a-date', fallback)), false);
   });
 });
 
 describe('isShopHoursText', () => {
-  it('matches posted hours and ignores the closure sentence', () => {
+  it('matches the seasonal sentence and older posted hours', () => {
+    assert.equal(isShopHoursText(RETAIL_HOURS_NOTICE), true);
+    assert.equal(isShopHoursText('Fri–Sun 11am–6pm · Closed Mon–Thu'), true);
+    assert.equal(isShopHoursText('Friday–Sunday: 11am–6pm'), true);
+    assert.equal(isShopHoursText('Friday - Sunday 11am - 6pm'), true);
     assert.equal(isShopHoursText('Fri–Sun 11am–8pm · Closed Mon–Thu'), true);
-    assert.equal(isShopHoursText('Friday–Sunday: 11am–8pm'), true);
-    assert.equal(isShopHoursText('Friday - Sunday 11am - 8pm'), true);
-    assert.equal(isShopHoursText(SHOP_CLOSURE_NOTICE), false);
     assert.equal(isShopHoursText('Closed Monday–Thursday'), false);
+    assert.equal(isShopHoursText(AFTER_RETAIL_LABEL), false);
   });
 });
 
@@ -189,37 +197,37 @@ describe('applyShopClosure', () => {
     return { doc, nav };
   }
 
-  it('places the notice beside hours and under the nav during the week', () => {
-    const { doc, nav } = homeDoc();
-    const during = new Date('2026-12-04T18:00:00.000Z');
-    applyShopClosure(doc, during);
-    applyShopClosure(doc, during);
-    const banner = nav.nextElementSibling;
-    assert.equal(banner.className, 'shop-closure-banner');
-    assert.equal(banner.getAttribute('role'), 'status');
-    assert.equal(banner.textContent, SHOP_CLOSURE_NOTICE);
-    const notes = doc.querySelectorAll('.shop-closure-notice');
-    assert.equal(notes.length, 3);
-    assert.equal(doc.querySelector('.hero-badge'), null);
-    assert.equal(doc.body.textContent.includes('Fri–Sun 11am–8pm'), true);
-  });
-
-  it('removes the notice after Dec 6 and before Nov 30', () => {
+  it('keeps the seasonal hours on an open weekend and drops the old closure', () => {
     const { doc } = homeDoc();
-    add(doc, doc.body, 'p', SHOP_CLOSURE_NOTICE, 'shop-closure-notice');
-    applyShopClosure(doc, new Date('2026-12-07T07:00:00.000Z'));
+    const notice = add(doc, doc.body, 'p', RETAIL_HOURS_NOTICE, 'shop-hours-notice');
+    add(doc, doc.body, 'p', 'Shop closed Mon Nov 30 – Sun Dec 6. Wholesale orders are still being taken.', 'shop-closure-notice');
+    const during = new Date('2026-12-12T18:00:00.000Z');
+    applyShopClosure(doc, during);
     assert.equal(notices(doc).length, 0);
+    assert.equal(notice.textContent, RETAIL_HOURS_NOTICE);
     assert.equal(doc.querySelector('.hero-badge').textContent, 'NOW OPEN');
-    applyShopClosure(doc, new Date('2026-11-30T06:59:00.000Z'));
-    assert.equal(notices(doc).length, 0);
+    assert.equal(doc.body.textContent.includes('11am–8pm'), true);
   });
 
-  it('does not banner pages that are not home or location', () => {
-    const doc = createDoc();
-    add(doc, doc.body, 'p', 'Friday–Sunday 11am–8pm. Closed Monday–Thursday.');
-    applyShopClosure(doc, new Date('2026-12-01T18:00:00.000Z'));
-    assert.equal(doc.querySelector('.shop-closure-banner'), null);
-    assert.equal(doc.querySelectorAll('.shop-closure-notice').length, 1);
+  it('hides the open badge on Christmas and keeps the hours sentence', () => {
+    const { doc } = homeDoc();
+    const notice = add(doc, doc.body, 'p', RETAIL_HOURS_NOTICE, 'shop-hours-notice');
+    applyShopClosure(doc, new Date('2026-12-25T18:00:00.000Z'));
+    assert.equal(doc.querySelector('.hero-badge'), null);
+    assert.equal(notice.textContent, RETAIL_HOURS_NOTICE);
+  });
+
+  it('switches to wholesale continue after the last retail day', () => {
+    const { doc } = homeDoc();
+    const notice = add(doc, doc.body, 'p', RETAIL_HOURS_NOTICE, 'shop-hours-notice');
+    applyShopClosure(doc, new Date('2026-12-28T07:00:00.000Z'));
+    assert.equal(notices(doc).length, 0);
+    assert.equal(doc.querySelector('.hero-badge'), null);
+    assert.equal(notice.textContent, AFTER_RETAIL_LABEL);
+    const link = notice.children[0];
+    assert.equal(link.getAttribute('href'), './wholesale.html');
+    assert.equal(doc.body.textContent.includes('11am-8pm through Sun, Dec 27'), false);
+    assert.equal(doc.body.textContent.includes('Fri–Sun 11am–8pm'), false);
   });
 });
 
@@ -244,7 +252,7 @@ describe('published pages', () => {
     return nodes;
   }
 
-  it('marks each closure day in store JSON-LD and keeps standing hours', () => {
+  it('limits store hours through Dec 27 and closes Christmas Day', () => {
     ['index.html', 'location.html', 'wholesale.html'].forEach((name) => {
       const nodes = storeNodes(read(name));
       assert.equal(nodes.length, 1, name);
@@ -253,46 +261,45 @@ describe('published pages', () => {
         '@type': 'OpeningHoursSpecification',
         dayOfWeek: ['Friday', 'Saturday', 'Sunday'],
         opens: '11:00',
-        closes: '20:00',
+        closes: '18:00',
+        validThrough: '2026-12-27',
       }]);
-      assert.deepEqual(
-        node.specialOpeningHoursSpecification.map((entry) => entry.validFrom),
-        SHOP_CLOSURE_DAYS,
-      );
-      node.specialOpeningHoursSpecification.forEach((entry, index) => {
-        assert.deepEqual(entry, {
-          '@type': 'OpeningHoursSpecification',
-          opens: '00:00',
-          closes: '00:00',
-          validFrom: SHOP_CLOSURE_DAYS[index],
-          validThrough: SHOP_CLOSURE_DAYS[index],
-        });
-      });
+      assert.deepEqual(node.specialOpeningHoursSpecification, [{
+        '@type': 'OpeningHoursSpecification',
+        opens: '00:00',
+        closes: '00:00',
+        validFrom: '2026-12-25',
+        validThrough: '2026-12-25',
+      }]);
     });
   });
 
-  it('prints the closure next to hours on the home, location, and faq pages', () => {
+  it('prints the seasonal hours on the home, location, and faq pages', () => {
     const home = read('index.html');
     const location = read('location.html');
     const faq = read('faq.html');
-    assert.equal(home.split(SHOP_CLOSURE_NOTICE).length - 1, 3);
-    assert.equal(location.split(SHOP_CLOSURE_NOTICE).length - 1, 6);
-    assert.equal(faq.split(SHOP_CLOSURE_NOTICE).length - 1, 2);
-    assert.equal(home.includes('class="shop-closure-banner"'), true);
-    assert.equal(location.includes('class="shop-closure-banner"'), true);
-    assert.equal(home.includes('Fri–Sun 11am–8pm · Closed Mon–Thu'), true);
-    assert.equal(location.includes('Friday–Sunday: 11am–8pm'), true);
-    assert.equal(faq.includes('Friday–Sunday 11am–8pm. Closed Monday–Thursday.'), true);
+    const hoursLead = 'Open Fri-Sun 11am-6pm through Sun, Dec 27. '
+      + 'Closed Christmas Day (Fri, Dec 25). '
+      + 'Our retail shop\'s last day is Sun, Dec 27;';
+    [home, location, faq].forEach((html) => {
+      assert.equal(html.includes(hoursLead), true);
+      assert.equal(html.includes('Shop closed Mon Nov 30'), false);
+      assert.equal(html.includes('Fri–Sun 11am–8pm · Closed Mon–Thu'), false);
+    });
+    assert.equal(home.includes('shop-hours-banner'), true);
+    assert.equal(location.includes('shop-hours-banner'), true);
+    assert.equal(faq.includes('Friday–Sunday 11am–8pm. Closed Monday–Thursday.'), false);
     assert.equal(/christkindlmarkt/i.test(home + location + faq), false);
   });
 
   it('loads the date check on public pages and in the hours prototype', () => {
     assert.equal(read('menu.html').includes('src="./shop-closure.js"'), true);
-    assert.equal(read('menu.html').split(SHOP_CLOSURE_NOTICE).length - 1, 1);
+    assert.equal(read('menu.html').includes('Shop closed Mon Nov 30'), false);
     const prototype = readFileSync(new URL('../index2.html', import.meta.url), 'utf8');
     assert.equal(prototype.includes('src="/v2/shop-closure.js"'), true);
-    assert.equal(prototype.includes(SHOP_CLOSURE_NOTICE), true);
-    assert.equal(prototype.includes('Friday–Sunday 11am–8pm'), true);
+    assert.equal(prototype.includes('Open Fri-Sun 11am-6pm through Sun, Dec 27'), true);
+    assert.equal(prototype.includes('/v2/wholesale.html'), true);
+    assert.equal(prototype.includes('Shop closed Mon Nov 30'), false);
   });
 
   it('leaves staff tools and in-store signage alone', () => {
@@ -309,15 +316,31 @@ describe('published pages', () => {
     });
     const signage = readFileSync(new URL('./signage/menu.html', import.meta.url), 'utf8');
     assert.equal(signage.includes('Shop closed Mon Nov 30'), false);
-    assert.equal(signage.includes('11am'), true);
+    assert.equal(signage.includes('11am-6pm'), true);
+    assert.equal(signage.includes('8pm'), false);
   });
 
-  it('tells text crawlers about the same closure', () => {
+  it('tells text crawlers the same retail hours and wholesale terms', () => {
     const brief = readFileSync(new URL('../llms.txt', import.meta.url), 'utf8');
     const full = readFileSync(new URL('../llms-full.txt', import.meta.url), 'utf8');
-    assert.equal(brief.includes(SHOP_CLOSURE_NOTICE), false);
-    assert.equal(full.includes(SHOP_CLOSURE_NOTICE), false);
-    assert.equal(brief.includes('Friday–Sunday 11am–8pm'), true);
-    assert.equal(full.includes('Friday–Sunday 11am–8pm'), true);
+    [brief, full].forEach((text) => {
+      assert.equal(text.includes(RETAIL_HOURS_NOTICE), true);
+      assert.equal(text.includes('Shop closed Mon Nov 30'), false);
+      assert.equal(text.includes('Friday–Sunday 11am–8pm. Closed Monday–Thursday'), false);
+      assert.equal(text.includes('7 oz pretzels: 32 per case (8 bags of 4)'), true);
+      assert.equal(text.includes('10 oz pretzels: 12 per case'), true);
+      assert.equal(text.includes('4-case minimum order'), true);
+      assert.equal(text.includes('48-hour lead time'), true);
+      assert.equal(text.includes('does not publish case packs'), false);
+      assert.equal(/11am-8pm|11am–8pm/i.test(text), false);
+    });
+  });
+
+  it('does not leave an 8pm shop close on public pages', () => {
+    ['index.html', 'location.html', 'faq.html', 'wholesale.html', 'menu.html'].forEach((name) => {
+      const html = read(name);
+      assert.equal(/11am-8pm|11am–8pm|11am&ndash;8pm/i.test(html), false, name);
+      assert.equal(html.includes('"closes": "20:00"'), false, name);
+    });
   });
 });
