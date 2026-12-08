@@ -1,0 +1,179 @@
+/**
+ * Bake-tab pack list (display only).
+ *
+ * A bake card lists the deliveries it was scheduled for. Today's shipments
+ * are added only when the card itself is for today. Future bake cards used
+ * to call dateSet.add(today) unconditionally, so every twist card on every
+ * day counted today's Twisted Sugar cases on top of its own order.
+ *
+ * Orders frozen stock already covers never get a bake card. On today's
+ * bake tab those SKUs still need a pack list, so shipOnlyCards builds a
+ * zero-work card for each one. Planning math does not read these cards.
+ */
+
+const INACTIVE_DELIVERY_STATUSES = new Set(['delivered', 'picked_up', 'cancelled']);
+
+function canonicalSku(raw, skuAliases) {
+  const key = String(raw || '').trim();
+  if (key && skuAliases && skuAliases[key]) return skuAliases[key];
+  return key;
+}
+
+function lineItemsOf(delivery) {
+  if (!delivery) return [];
+  if (Array.isArray(delivery.lineItems)) return delivery.lineItems;
+  try {
+    const parsed = JSON.parse(delivery.lineItems || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Calendar day before `dateStr` (YYYY-MM-DD). Date-only, so it does not
+ * depend on the machine timezone.
+ */
+export function previousCalendarDay(dateStr) {
+  const [year, month, day] = String(dateStr || '').split('-').map(Number);
+  if (!year || !month || !day) return '';
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCDate(date.getUTCDate() - 1);
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  return `${date.getUTCFullYear()}-${mm}-${dd}`;
+}
+
+/**
+ * Delivery dates whose cases belong on this card.
+ * Returns null when the card should not render a pack list.
+ * Today's date is included only when `dateStr` is today.
+ */
+export function packDateSet(dateStr, todayStr, deliveryDates) {
+  const dates = (Array.isArray(deliveryDates) ? deliveryDates : []).filter(Boolean);
+  const hasBakeDates = dates.length > 0;
+  if (!hasBakeDates && dateStr !== todayStr) return null;
+  const dateSet = new Set(dates);
+  // Only the card for today picks up today's deliveries. A Saturday bake
+  // card must not also list Tuesday's Twisted Sugar cases.
+  if (dateStr === todayStr) dateSet.add(todayStr);
+  return dateSet;
+}
+
+/**
+ * Active, non-shape-only pack rows for one SKU on the dates in `dateSet`.
+ * Case counts come only from an explicit caseSize and caseCount. Falling
+ * back to ceil(qty / default case size) would show a 15-pretzel order as
+ * "1×32". Without explicit cases the row keeps the pretzel count only.
+ */
+export function packsForSku({
+  deliveries,
+  dateSet,
+  sku,
+  skuAliases = {},
+}) {
+  if (!dateSet || !sku) return [];
+  const packs = [];
+  (deliveries || []).forEach((deliv) => {
+    if (!deliv || !dateSet.has(deliv.date)) return;
+    if (INACTIVE_DELIVERY_STATUSES.has(deliv.status)) return;
+    // eslint-disable-next-line no-underscore-dangle -- flag set by resolveDeliveries
+    if (deliv._shapeOnly) return;
+    lineItemsOf(deliv).forEach((it) => {
+      if (canonicalSku(it && it.sku, skuAliases) !== sku) return;
+      const qty = Number(it.quantity) || 0;
+      if (qty <= 0) return;
+      const explicitCs = Number(it.caseSize) || 0;
+      const explicitCc = Number(it.caseCount) || 0;
+      const hasExplicitCases = explicitCs > 0 && explicitCc > 0;
+      packs.push({
+        deliveryId: deliv.deliveryId || '',
+        customer: deliv.customer || deliv.location || '?',
+        date: deliv.date,
+        caseSize: hasExplicitCases ? explicitCs : 0,
+        caseCount: hasExplicitCases ? explicitCc : 0,
+        qty,
+      });
+    });
+  });
+  return packs;
+}
+
+/**
+ * Zero-work cards for SKUs that ship today and have no bake card.
+ * Frozen stock can cover an order completely, and then the scheduler
+ * places nothing — the pack list still has to show on today's bake tab.
+ * Not created for shape, for any other day, or for a SKU that already
+ * has a card (that card's pack list includes today).
+ */
+export function shipOnlyCards({
+  type,
+  dateStr,
+  todayStr,
+  deliveries,
+  existingSkus,
+  skuAliases = {},
+}) {
+  if (type !== 'bfp' || dateStr !== todayStr) return [];
+  const have = new Set(existingSkus || []);
+  const bySku = new Map();
+  (deliveries || []).forEach((deliv) => {
+    if (!deliv || deliv.date !== todayStr) return;
+    if (INACTIVE_DELIVERY_STATUSES.has(deliv.status)) return;
+    // eslint-disable-next-line no-underscore-dangle -- flag set by resolveDeliveries
+    if (deliv._shapeOnly) return;
+    const name = deliv.customer || deliv.location || '';
+    lineItemsOf(deliv).forEach((it) => {
+      const sku = canonicalSku(it && it.sku, skuAliases);
+      if (!sku || have.has(sku)) return;
+      const qty = Number(it.quantity) || 0;
+      if (qty <= 0) return;
+      let card = bySku.get(sku);
+      if (!card) {
+        card = {
+          sku,
+          batches: 0,
+          needBatches: 0,
+          madeBatches: 0,
+          deliveryDates: [todayStr],
+          orders: [],
+          urgent: false,
+          isOverdue: false,
+          overloaded: false,
+          morningPriority: false,
+          deferredTo: null,
+          shipOnly: true,
+        };
+        bySku.set(sku, card);
+      }
+      if (name && !card.orders.includes(name)) card.orders.push(name);
+    });
+  });
+  return [...bySku.values()];
+}
+
+/**
+ * Prior-day completion cue. Only the previous calendar day counts.
+ * The cue is display-only ("carried over from yesterday"); it is not
+ * used when the schedule is computed. Summing every earlier log date
+ * made it read as if the whole history was done yesterday.
+ */
+export function priorCompletions(productionState, dateStr, doneKey) {
+  const priorBySku = {};
+  const priorLatestDate = {};
+  const yesterday = previousCalendarDay(dateStr);
+  Object.entries(productionState || {}).forEach(([d, st]) => {
+    if (d >= dateStr) return;
+    if (!yesterday || d < yesterday) return;
+    const rows = (st && st[doneKey]) || [];
+    rows.forEach((c) => {
+      const n = Number(c && c.batches) || 0;
+      if (!n) return;
+      priorBySku[c.sku] = (priorBySku[c.sku] || 0) + n;
+      if (!priorLatestDate[c.sku] || d > priorLatestDate[c.sku]) {
+        priorLatestDate[c.sku] = d;
+      }
+    });
+  });
+  return { priorBySku, priorLatestDate };
+}
