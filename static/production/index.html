@@ -1444,7 +1444,7 @@
   // ║     once inside buildOptimalSchedule, using report.effective. Don't      ║
   // ║     re-derive it elsewhere.                                              ║
   // ║                                                                          ║
-  // ║  3. Daily capacity = workers × BATCHES_PER_WORKER − completions logged   ║
+  // ║  3. Daily capacity = workers × batchesPerWorker(type) − completions     ║
   // ║     on that day. The −completions is what stops the scheduler from      ║
   // ║     pulling more work onto today as the team finishes batches.           ║
   // ║                                                                          ║
@@ -1540,9 +1540,15 @@
   // ─── BUSINESS RULES ───────────────────────────────────────────────────────
   // Edit these to match operational reality. Each is a single source of truth
   // for the rule it represents — no other place hardcodes these numbers.
-  // One worker's daily cap. Default headcount stays 2 for Shape and BFP
-  // (getWorkers), so an unset day is 16 batches. 3 workers = 24; 1 worker = 8.
-  const BATCHES_PER_WORKER  = 8;   // batches per worker per day (cap)
+  // Shape: Drew 12/8/2026, 5 batches per dough person per 8 h, prorated. BFP unchanged at 8.
+  // Dough staff roles — each day's shape worker count = sum of (hours × role share) / 8.
+  //   Julia, Miriam, Gisela: 1.0 every shift.
+  //   Marvin: 1.0 Tue, 0.5 on his midweek Wed/Thu shift, 0 Sat (bake) and other days.
+  //   Carlos, Denise: 0.
+  // A day with no worker config keeps the default of 2 shape workers (10 batches).
+  // BFP default headcount stays 2, so an unset bake/freeze/pack day is 16 batches.
+  const BATCHES_PER_WORKER_BY_TYPE = { shape: 5, bfp: 8 };
+  const batchesPerWorker = (type) => BATCHES_PER_WORKER_BY_TYPE[type] ?? 8;
   // Shape and bake leads live in scripts/inventory.js (SHAPE_MIN_LEAD and
   // the rest) next to CLOSED_DAYS, so the scheduler and the closed-day
   // check share one window.
@@ -1612,7 +1618,7 @@
       // Workers
       workers:        'Workers',
       batch_capacity: ({n}) => `${n} batch capacity`,
-      worker_cap:     ({w, c}) => `${w} worker${w !== 1 ? 's' : ''} · ${c} batch cap`,
+      worker_cap:     ({w, c}) => `${w} worker${Number(w) !== 1 ? 's' : ''} · ${c} batch cap`,
       // Production
       pretzels_today: ({p, b, bs, hasCases, cases, cs}) =>
         `<strong>${p}</strong> pretzels left today <span style="color:var(--gray-3);font-weight:600">(${b} ${b !== 1 ? 'batches' : 'batch'} of ${bs}${hasCases ? ` · ~${cases} ${cases !== 1 ? 'cases' : 'case'} of ${cs}` : ''})</span>`,
@@ -1777,7 +1783,7 @@
       no_orders:      'Sin pedidos',
       workers:        'Trabajadores',
       batch_capacity: ({n}) => `${n} tandas de capacidad`,
-      worker_cap:     ({w, c}) => `${w} trabajador${w !== 1 ? 'es' : ''} · ${c} tandas máx`,
+      worker_cap:     ({w, c}) => `${w} trabajador${Number(w) !== 1 ? 'es' : ''} · ${c} tandas máx`,
       pretzels_today: ({p, b, bs, hasCases, cases, cs}) =>
         `<strong>${p}</strong> pretzels pendientes hoy <span style="color:var(--gray-3);font-weight:600">(${b} ${b !== 1 ? 'tandas' : 'tanda'} de ${bs}${hasCases ? ` · ~${cases} ${cases !== 1 ? 'cajas' : 'caja'} de ${cs}` : ''})</span>`,
       pretzels_today_trays: ({p, t, ts, hasCases, cases, cs}) =>
@@ -1939,6 +1945,14 @@
     return (Math.round(n * 10) / 10).toFixed(1);
   };
 
+  // Headcount label: whole counts stay "2"; a half step shows "2.5", never "2.0".
+  const fmtWorkerCount = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '0';
+    if (Math.abs(v - Math.round(v)) < 1e-9) return String(Math.round(v));
+    return String(Math.round(v * 10) / 10);
+  };
+
   // Role from ?role=shape | ?role=bfp | ?role=foh | (default = manager).
   // Used to scope the UI so each team only sees their own surface:
   //   shape → only Shape tab
@@ -2028,7 +2042,7 @@
     const fromLog = (productionState[date] || {})[key];
     const minVal  = type === 'shape' ? 0 : 1;
     if (fromLog != null && !isNaN(fromLog)) return Math.max(minVal, Number(fromLog));
-    const stored = parseInt(localStorage.getItem(`prod-${type}-workers-${date}`), 10);
+    const stored = parseFloat(localStorage.getItem(`prod-${type}-workers-${date}`));
     return Math.max(minVal, isNaN(stored) ? 2 : stored);
   };
   // saveWorkers updates THREE things:
@@ -2108,7 +2122,7 @@
    *
    * **Capacity policy**
    * - `effectiveCap = max(remainingCap, mustDoTotal)` where
-   *   `remainingCap = max(0, workers × BATCHES_PER_WORKER − completionsToday)`.
+   *   `remainingCap = max(0, workers × batchesPerWorker(type) − completionsToday)`.
    * - Must-do always fits (over-cap warning fires for legitimate deadline clusters).
    * - Backfill respects the day's actual remaining hours.
    *
@@ -2398,7 +2412,7 @@
      * subject to capacity and (for BFP) the rolling dough balance.
      *
      * **Capacity policy** (per day)
-     * - `remainingCap = max(0, workers × BATCHES_PER_WORKER − completionsToday)`
+     * - `remainingCap = max(0, workers × batchesPerWorker(type) − completionsToday)`
      * - `effectiveCap = max(remainingCap, mustDoTotal)`
      * - Must-do (window closes today) always fits — over-cap warning fires
      *   for the legitimate "deadline cluster" case.
@@ -2433,7 +2447,7 @@
       for (let i = 0; i < lookahead; i++) {
         const dayStr  = toDateStr(addDays(today, i));
         const workers  = getWorkers(type, dayStr);
-        const capacity = workers * BATCHES_PER_WORKER;
+        const capacity = workers * batchesPerWorker(type);
 
         // Capacity accounts for work already completed on this day & team —
         // those batches occupied worker time and shouldn't be backfilled
@@ -2761,7 +2775,7 @@
     const isBFP    = type === 'bfp';
     const title    = isBFP ? t('bfp_card') : t('shape_card');
     const workers  = getWorkers(type, dateStr);
-    const capacity = workers * BATCHES_PER_WORKER;
+    const capacity = workers * batchesPerWorker(type);
 
     // Reuse the worker-view item builder — filters zero-net and adds bucket+priorMade
     const items = buildWorkerItems(type, dateStr);
@@ -2799,11 +2813,11 @@
       <div class="workers-row">
         <div>
           <span class="workers-label">${t('workers')}</span>
-          <span class="workers-sub">${t('batch_capacity', { n: capacity })}</span>
+          <span class="workers-sub">${t('batch_capacity', { n: fmtBatches(capacity) })}</span>
         </div>
         <div class="stepper-inline">
           <button class="stepper-btn" data-worker-dec data-type="${esc(type)}" data-date="${esc(dateStr)}">−</button>
-          <span class="stepper-val" id="wv-${esc(type)}-${esc(dateStr)}">${workers}</span>
+          <span class="stepper-val" id="wv-${esc(type)}-${esc(dateStr)}">${fmtWorkerCount(workers)}</span>
           <button class="stepper-btn" data-worker-inc data-type="${esc(type)}" data-date="${esc(dateStr)}">+</button>
         </div>
       </div>`;
@@ -2830,7 +2844,7 @@
           <span class="batch-status ${isOver ? 'status-over' : 'status-ok'}">
             ${isOver ? t('over', { n: totalOrig - capacity }) : t('spare', { n: spare })}
           </span>
-          <div class="workers-cap">${t('worker_cap', { w: workers, c: capacity })}</div>
+          <div class="workers-cap">${t('worker_cap', { w: fmtWorkerCount(workers), c: fmtBatches(capacity) })}</div>
         </div>
       </div>` : '';
 
@@ -5281,8 +5295,12 @@
         const { type, date } = btn.dataset;
         const cur    = getWorkers(type, date);
         const minVal = type === 'shape' ? 0 : 1;
+        const step = type === 'shape' ? 0.5 : 1;
         if (cur <= minVal) return;
-        saveWorkers(type, date, cur - 1);
+        const next = type === 'shape'
+          ? Math.round((cur - step) * 2) / 2
+          : cur - step;
+        saveWorkers(type, date, next);
         schedule = buildOptimalSchedule();
         render();
       });
@@ -5290,7 +5308,12 @@
     document.querySelectorAll('[data-worker-inc]').forEach(btn => {
       btn.addEventListener('click', () => {
         const { type, date } = btn.dataset;
-        saveWorkers(type, date, getWorkers(type, date) + 1);
+        const step = type === 'shape' ? 0.5 : 1;
+        const cur = getWorkers(type, date);
+        const next = type === 'shape'
+          ? Math.round((cur + step) * 2) / 2
+          : cur + step;
+        saveWorkers(type, date, next);
         schedule = buildOptimalSchedule();
         render();
       });
@@ -6369,9 +6392,11 @@
       expect('T10 stable target: total before = after', before.totalBatches, after.totalBatches);
     }
     // T11 — Daily rate and default headcount.
-    // BATCHES_PER_WORKER is 8. Both teams still default to 2 workers
-    // (16 batches/day). Per-day log and localStorage overrides still win,
-    // and the minimums stay 0 for shape and 1 for bfp.
+    // Shape is 5 batches per dough person per 8 h (Drew 12/8/2026), prorated.
+    // BFP stays 8 per worker. Both teams still default to 2 workers
+    // (shape 10 batches/day, bfp 16). Per-day log and localStorage overrides
+    // still win, and the minimums stay 0 for shape and 1 for bfp.
+    // Half-step shape headcount is allowed: 2.5 workers → 12.5 batches.
     {
       const probe = '2099-06-15';
       const shapeKey = `prod-shape-workers-${probe}`;
@@ -6384,30 +6409,45 @@
       try { localStorage.removeItem(shapeKey); localStorage.removeItem(bfpKey); } catch { /* storage blocked */ }
       delete productionState[probe];
       try {
-        expect('T11 rate is 8 batches/worker', BATCHES_PER_WORKER, 8);
+        expect('T11 shape rate is 5 batches/worker', batchesPerWorker('shape'), 5);
+        expect('T11 bfp rate is 8 batches/worker', batchesPerWorker('bfp'), 8);
         expect('T11 shape default workers', getWorkers('shape', probe), 2);
         expect('T11 bfp default workers', getWorkers('bfp', probe), 2);
-        expect('T11 default day is 16 batches', 2 * BATCHES_PER_WORKER, 16);
-        expect('T11 shape default capacity', getWorkers('shape', probe) * BATCHES_PER_WORKER, 16);
-        expect('T11 bfp default capacity', getWorkers('bfp', probe) * BATCHES_PER_WORKER, 16);
-        expect('T11 three workers is 24', 3 * BATCHES_PER_WORKER, 24);
-        expect('T11 one worker is 8', 1 * BATCHES_PER_WORKER, 8);
+        expect('T11 shape default capacity', getWorkers('shape', probe) * batchesPerWorker('shape'), 10);
+        expect('T11 bfp default capacity', getWorkers('bfp', probe) * batchesPerWorker('bfp'), 16);
+        expect('T11 shape three workers is 15', 3 * batchesPerWorker('shape'), 15);
+        expect('T11 bfp three workers is 24', 3 * batchesPerWorker('bfp'), 24);
+        expect('T11 shape one worker is 5', 1 * batchesPerWorker('shape'), 5);
+        expect('T11 bfp one worker is 8', 1 * batchesPerWorker('bfp'), 8);
 
         localStorage.setItem(shapeKey, '3');
         localStorage.setItem(bfpKey, '1');
         expect('T11 shape localStorage override', getWorkers('shape', probe), 3);
-        expect('T11 shape override capacity', getWorkers('shape', probe) * BATCHES_PER_WORKER, 24);
+        expect('T11 shape override capacity', getWorkers('shape', probe) * batchesPerWorker('shape'), 15);
         expect('T11 bfp localStorage override', getWorkers('bfp', probe), 1);
-        expect('T11 bfp override capacity', getWorkers('bfp', probe) * BATCHES_PER_WORKER, 8);
+        expect('T11 bfp override capacity', getWorkers('bfp', probe) * batchesPerWorker('bfp'), 8);
 
         productionState[probe] = { shapeWorkers: 4, bfpWorkers: 5 };
         expect('T11 shape log override beats storage', getWorkers('shape', probe), 4);
         expect('T11 bfp log override beats storage', getWorkers('bfp', probe), 5);
 
+        productionState[probe] = { shapeWorkers: 2.5, bfpWorkers: 2 };
+        expect('T11 shape 2.5 workers', getWorkers('shape', probe), 2.5);
+        expect('T11 shape 2.5 workers capacity', getWorkers('shape', probe) * batchesPerWorker('shape'), 12.5);
+
         productionState[probe] = { shapeWorkers: 0, bfpWorkers: 0 };
         expect('T11 shape min stays 0', getWorkers('shape', probe), 0);
         expect('T11 bfp min stays 1', getWorkers('bfp', probe), 1);
-        expect('T11 bfp floor capacity', getWorkers('bfp', probe) * BATCHES_PER_WORKER, 8);
+        expect('T11 bfp floor capacity', getWorkers('bfp', probe) * batchesPerWorker('bfp'), 8);
+
+        delete productionState[probe];
+        localStorage.setItem(shapeKey, 'nope');
+        expect('T11 bad shape storage defaults to 2', getWorkers('shape', probe), 2);
+        localStorage.setItem(shapeKey, '1.5');
+        expect('T11 shape localStorage 1.5', getWorkers('shape', probe), 1.5);
+        expect('T11 worker label whole', fmtWorkerCount(2), '2');
+        expect('T11 worker label half', fmtWorkerCount(2.5), '2.5');
+        expect('T11 worker label stored whole', fmtWorkerCount(2.0), '2');
       } finally {
         try {
           if (prevShapeStored == null) localStorage.removeItem(shapeKey);
