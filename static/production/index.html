@@ -721,6 +721,7 @@
     .status-section-label.pending  { color: var(--red); }
     .status-section-label.progress { color: #0C447C; }
     .status-section-label.done     { color: var(--green); }
+    .status-section-label.ship     { color: #6a5200; }
 
     /* SKU card — worker view variant */
     .wcard {
@@ -737,6 +738,7 @@
     .wcard.status-pending  { background: var(--white); }
     .wcard.status-progress { background: #E6F1FB; }
     .wcard.status-done     { background: #EAF3DE; }
+    .wcard.status-ship-only { background: #fff8e8; }
 
     .wcard-head {
       display: flex; align-items: center; justify-content: space-between;
@@ -763,6 +765,7 @@
     .wcard-pill.pending  { background: rgba(0,0,0,0.06); color: var(--gray-4); }
     .wcard-pill.progress { background: rgba(12,68,124,0.12); color: #0C447C; }
     .wcard-pill.done     { background: rgba(42,122,42,0.18); color: var(--green); }
+    .wcard-pill.ship     { background: rgba(214,138,20,0.16); color: #9a5b00; }
 
     /* Defer-to-tomorrow row */
     .wdefer-row {
@@ -1373,6 +1376,12 @@
     priorityBadgeText,
     sortPriorityCustomersFirst,
   } from '../../scripts/priority-customers.js?v=2026-11-23-ts-priority';
+  import {
+    packDateSet,
+    packsForSku,
+    priorCompletions,
+    shipOnlyCards,
+  } from '../../scripts/bfp-pack.js?v=2026-12-08-pack-dates';
 
   // Shape-only catering + box expansion. ENABLED BY DEFAULT — catering
   // boxes (Catering: ...) and FOH Placeholder deliveries skip BFP and
@@ -1718,10 +1727,12 @@
       section_pending:   'PENDING TODAY',
       section_progress:  'IN PROGRESS',
       section_done:      'DONE',
+      section_shipping:  'SHIPPING TODAY',
       pill_overdue:      'Overdue',
       pill_pending:      'Pending',
       pill_progress:     'In progress',
       pill_done:         'Done',
+      pill_shipping:     'Shipping',
       pill_morning:      'Morning priority',
       defer_tomorrow:    '→ Defer to tomorrow',
       make_tomorrow:     '→ Make tomorrow',
@@ -1871,10 +1882,12 @@
       section_pending:   'PENDIENTE HOY',
       section_progress:  'EN PROGRESO',
       section_done:      'LISTO',
+      section_shipping:  'ENVÍOS DE HOY',
       pill_overdue:      'Atrasado',
       pill_pending:      'Pendiente',
       pill_progress:     'En progreso',
       pill_done:         'Listo',
+      pill_shipping:     'Envío',
       pill_morning:      'Para la mañana',
       defer_tomorrow:    '→ Aplazar a mañana',
       make_tomorrow:     '→ Hacer mañana',
@@ -2701,20 +2714,31 @@
   }
 
   // In-progress stays above the other non-priority cards. On BFP, not-done
-  // priority customers render above every section so bake/freeze starts there.
+  // priority customers render above every bake section so bake/freeze starts
+  // there. Ship-only cards (today's orders already covered by frozen stock)
+  // are packing, not bake work, so they stay in their own section and are
+  // not lifted into the priority bake queue.
   function renderWorkerSections(type, dateStr, items) {
+    const shipping = type === 'bfp' ? items.filter((d) => d.bucket === 'ship-only') : [];
+    const bakeItems = shipping.length
+      ? items.filter((d) => d.bucket !== 'ship-only')
+      : items;
     const priority = type === 'bfp'
-      ? items.filter((d) => d.bucket !== 'done' && itemHasPriorityCustomer(d))
+      ? bakeItems.filter((d) => d.bucket !== 'done' && itemHasPriorityCustomer(d))
       : [];
     const rest = type === 'bfp'
-      ? items.filter((d) => d.bucket === 'done' || !itemHasPriorityCustomer(d))
-      : items;
+      ? bakeItems.filter((d) => d.bucket === 'done' || !itemHasPriorityCustomer(d))
+      : bakeItems;
     const groups = {
       pending:  rest.filter(d => d.bucket === 'morning' || d.bucket === 'overdue' || d.bucket === 'pending'),
       progress: rest.filter(d => d.bucket === 'progress'),
       done:     rest.filter(d => d.bucket === 'done'),
     };
     let html = '';
+    if (shipping.length > 0) {
+      html += `<div class="status-section-label ship">${t('section_shipping')}</div>`;
+      html += shipping.map(d => renderWorkerCard(type, dateStr, d)).join('');
+    }
     if (priority.length > 0) {
       html += priority.map(d => renderWorkerCard(type, dateStr, d)).join('');
     }
@@ -2751,7 +2775,9 @@
 
     // Status badge — pretzel-based
     let badgeClass, badgeText;
-    if (totalOrig === 0) {
+    if (totalOrig === 0 && items.some((d) => d.shipOnly)) {
+      badgeClass = 'badge-none'; badgeText = t('section_shipping');
+    } else if (totalOrig === 0) {
       badgeClass = 'badge-none'; badgeText = t('no_orders');
     } else if (totalMade === 0) {
       badgeClass = 'badge-none'; badgeText = t('not_started');
@@ -2863,7 +2889,7 @@
    * Merges:
    *   - what the scheduler placed for `dateStr` (`needBatches`),
    *   - what the team has logged completed on `dateStr` (`madeBatches`),
-   *   - what's been done on prior days (priorBySku, for the "↪ already done" cue).
+   *   - what's been done yesterday (priorBySku, for the "↪ already done" cue).
    *
    * **Display invariant**: `totalBatches = needBatches + madeBatches`.
    * Today's target = remaining-to-do + already-done = team's workload for the
@@ -2879,6 +2905,7 @@
    *   origP: number, madeP: number,
    *   priorMade: number, priorDate: string|null,
    *   deliveryDates: string[], orders: string[],
+   *   shipOnly: boolean,
    *   urgent: boolean, isOverdue: boolean, overloaded: boolean
    * }>}
    */
@@ -2888,22 +2915,11 @@
     const doneKey        = type === 'shape' ? 'shapeDone' : 'bfpDone';
     const completedRows  = dayState[doneKey] || [];
 
-    // Sum prior-day completions per SKU so we can show "↪ N batches already done"
-    // when work was carried over from yesterday/earlier. Per type only — Shape
-    // worker only sees Shape's prior work, BFP only BFP's.
-    const priorBySku = {};
-    const priorLatestDate = {};
-    Object.entries(productionState).forEach(([d, st]) => {
-      if (d >= dateStr) return; // past dates only
-      (st[doneKey] || []).forEach(c => {
-        const n = Number(c.batches) || 0;
-        if (!n) return;
-        priorBySku[c.sku] = (priorBySku[c.sku] || 0) + n;
-        if (!priorLatestDate[c.sku] || d > priorLatestDate[c.sku]) {
-          priorLatestDate[c.sku] = d;
-        }
-      });
-    });
+    // "↪ N batches already done" is a carry-over cue, not planning math.
+    // Only yesterday counts. Summing every earlier log date made the cue
+    // read as if the whole history had been done on the latest prior day.
+    // Per type only — Shape sees Shape's prior work, BFP only BFP's.
+    const { priorBySku, priorLatestDate } = priorCompletions(productionState, dateStr, doneKey);
 
     const itemMap = {};
     scheduledItems.forEach(item => {
@@ -2927,8 +2943,28 @@
       }
     });
 
+    // Orders frozen stock already covers have no bake card, so today's
+    // shipments for those SKUs would have nowhere to show. A zero-work
+    // ship-only card gives them a pack list on today's bake tab only.
+    if (type === 'bfp') {
+      const todayShipStr = toDateStr(new Date());
+      shipOnlyCards({
+        type,
+        dateStr,
+        todayStr: todayShipStr,
+        deliveries: allDeliveries,
+        existingSkus: Object.keys(itemMap),
+        skuAliases,
+      }).forEach((card) => {
+        if (!itemMap[card.sku]) itemMap[card.sku] = card;
+      });
+    }
+
     const items = Object.values(itemMap)
       .filter(d => {
+        // Ship-only cards have nothing to bake. They skip the zero-work
+        // filter so today's covered orders still get a pack list.
+        if (d.shipOnly) return true;
         // Hide cards with no actionable work today AND no progress today.
         // Prior-day work alone (e.g., yesterday finished it) doesn't justify
         // a card on today's view — there's nothing to act on.
@@ -2961,7 +2997,11 @@
         const priorMade = priorBySku[d.sku] || 0;
         const priorDate = priorLatestDate[d.sku] || null;
         let bucket;
-        if (madeP >= origP - 0.5 && origP > 0)  bucket = 'done';
+        // 'done' collapses to a summary that hides the pack list, and a
+        // not-done bucket would lift a covered Twisted Sugar order above
+        // real bake work. Ship-only stays its own bucket.
+        if (d.shipOnly)                          bucket = 'ship-only';
+        else if (madeP >= origP - 0.5 && origP > 0) bucket = 'done';
         else if (d.morningPriority)              bucket = 'morning'; // window past — do first thing
         else if (d.madeBatches > 0)              bucket = 'progress';
         else if (d.isOverdue)                    bucket = 'overdue';
@@ -2970,22 +3010,118 @@
       });
 
     // Sort within each bucket by earliest delivery date. BFP then lifts
-    // priority customers (Twisted Sugar) ahead of the other not-done cards.
-    const ordered = items.sort((a, b) => {
-      const order = { morning: -1, overdue: 0, pending: 1, progress: 2, done: 3 };
-      if (order[a.bucket] !== order[b.bucket]) return order[a.bucket] - order[b.bucket];
+    // priority customers (Twisted Sugar) ahead of the other not-done bake
+    // cards. Ship-only stays out of that lift — a covered order is packing,
+    // not the next thing to bake — and is appended after the bake queue.
+    const rank = { morning: -1, overdue: 0, pending: 1, progress: 2, done: 3, 'ship-only': 4 };
+    const byBucketThenDelivery = (a, b) => {
+      if (rank[a.bucket] !== rank[b.bucket]) return rank[a.bucket] - rank[b.bucket];
       const ad = a.deliveryDates[0] || '9999';
       const bd = b.deliveryDates[0] || '9999';
       return ad.localeCompare(bd);
-    });
-    return type === 'bfp' ? orderBfpWorkQueue(ordered) : ordered;
+    };
+    const shipping = items.filter((d) => d.shipOnly).sort(byBucketThenDelivery);
+    const ordered = items.filter((d) => !d.shipOnly).sort(byBucketThenDelivery);
+    const bakeQueue = type === 'bfp' ? orderBfpWorkQueue(ordered) : ordered;
+    return bakeQueue.concat(sortPriorityCustomersFirst(shipping));
   }
 
   // SKU card — compact "Listo" variant when complete (collapsed if not expanded).
   // Expanded by tapping. Same DOM hooks as the full card so the stepper still wires.
   const expandedDoneCards = new Set(); // SKU keys that are expanded despite being done
 
+  // Cases to pack for the deliveries this card contributes to.
+  // Today's deliveries are included only when the card is for today.
+  function renderBfpPackList(dateStr, d) {
+    const todayShipStr = toDateStr(new Date());
+    const dateSet = packDateSet(dateStr, todayShipStr, d.deliveryDates);
+    if (!dateSet) return '';
+    const packs = packsForSku({
+      deliveries: allDeliveries,
+      dateSet,
+      sku: d.sku,
+      skuAliases,
+    });
+    // Date then customer, then priority customers (Twisted Sugar) move to
+    // the top of the package queue without reshuffling either group.
+    packs.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.customer.localeCompare(b.customer));
+    const orderedPacks = sortPriorityCustomersFirst(packs);
+    if (orderedPacks.length === 0) return '';
+    const items = orderedPacks.map((p) => {
+      const dateLbl = p.date ? `${fmtDay(parseDate(p.date))} ${fmtShort(parseDate(p.date))}` : '';
+      // SKUs without standard cases (bees bats, plain bombs, cheese dip) display pretzel count instead.
+      const hasSlots = (p.caseSize > 0 && p.caseCount > 0 && p.deliveryId);
+      const countLbl = hasSlots
+        ? `${p.caseCount}×${p.caseSize}`
+        : `${p.qty}p`;
+
+      // Per-case slot buttons (checkboxes). Tap toggles the case_packed
+      // state for (deliveryId, sku, caseIndex). Only rendered when we
+      // have a discrete case structure to track.
+      let slotsHtml = '';
+      let allPacked = false;
+      if (hasSlots) {
+        const skuPacks = (packedCases[p.deliveryId] || {})[d.sku] || {};
+        let packedCount = 0;
+        const slots = [];
+        for (let i = 1; i <= p.caseCount; i++) {
+          const isPacked = !!skuPacks[i]?.packed;
+          if (isPacked) packedCount++;
+          slots.push(`<button type="button" class="pack-slot${isPacked ? ' packed' : ''}"
+            data-pack-toggle
+            data-delivery-id="${esc(p.deliveryId)}"
+            data-sku="${esc(d.sku)}"
+            data-case-size="${p.caseSize}"
+            data-case-index="${i}"
+            data-currently-packed="${isPacked ? '1' : '0'}"
+            aria-label="Case ${i} of ${p.caseCount}"
+            title="Case ${i} of ${p.caseCount}">${isPacked ? '✓' : ''}</button>`);
+        }
+        slotsHtml = `<span class="pack-slots">${slots.join('')}</span>`;
+        allPacked = packedCount >= p.caseCount;
+      }
+      const liCls = allPacked ? 'all-packed' : '';
+      const packBadge = priorityBadgeText(p, appLang);
+      const packBadgeHtml = packBadge ? `<span class="priority-badge">${esc(packBadge)}</span>` : '';
+      return `<li class="${liCls}">
+        <span class="pack-count">${esc(countLbl)}</span>
+        <span class="pack-cust">${esc(p.customer)}</span>
+        ${packBadgeHtml}
+        <span class="pack-date">${esc(dateLbl)}</span>
+        ${slotsHtml}
+      </li>`;
+    }).join('');
+    const totalCases = packs.reduce((s, p) => s + (p.caseCount || 0), 0);
+    const labelTxt = appLang === 'es' ? 'Cajas a empacar' : 'Cases to pack';
+    const totalLine = totalCases > 0
+      ? ` · <strong>${totalCases}</strong>`
+      : '';
+    return `<div class="wpack-list">
+      <div class="wpack-label">${labelTxt}${totalLine}</div>
+      <ul>${items}</ul>
+    </div>`;
+  }
+
+  // Covered orders have no bake target. Show the pack list without a
+  // 0/0 tray stepper, which would look like work that still needs baking.
+  function renderShipOnlyCard(dateStr, d) {
+    const stripe = getStripeColor(d.sku);
+    const cheeseChip = isCoating(d.sku) ? `<div class="wcard-cheese">${t('cheese_chip')}</div>` : '';
+    return `<div class="wcard status-ship-only" style="--wcard-stripe:${stripe}">
+      <div class="wcard-head">
+        <div>
+          <div class="wcard-name">${esc(skuDisplayName(d.sku))}</div>
+          ${cheeseChip}
+        </div>
+        <span class="wcard-pill ship">${t('pill_shipping')}</span>
+      </div>
+      ${priorityBadgeHtml(d)}
+      ${renderBfpPackList(dateStr, d)}
+    </div>`;
+  }
+
   function renderWorkerCard(type, dateStr, d) {
+    if (type === 'bfp' && d.shipOnly) return renderShipOnlyCard(dateStr, d);
     const bs        = getBatchSize(d.sku);
     const ts        = getTraySize(d.sku);
     const stepDelta = getStepDelta(type, d.sku);
@@ -3099,125 +3235,10 @@
           })}</div>`
       : '';
 
-    // Pack list (BFP only): cases to pack for the deliveries this card
-    // contributes to. Reads case info from each line item's optional
-    // caseSize/caseCount; falls back to ceil(quantity / defaultCaseSize)
-    // for legacy line items.
-    //
-    // Pack window = bake-allocation dates ∪ TODAY. Today's deliveries
-    // always belong on the pack list — even if BFP isn't baking for them
-    // (e.g. today's order is fully covered by frozen stock). Otherwise the
-    // BFP team can't see "what's shipping right now" without flipping
-    // views.
-    let packListHtml = '';
-    const todayShipStr = (function () {
-      try {
-        return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });
-      } catch (_) {
-        return new Date().toISOString().slice(0, 10);
-      }
-    })();
-    const hasBakeDates = Array.isArray(d.deliveryDates) && d.deliveryDates.length > 0;
-    if (isBFP && hasBakeDates) {
-      const dateSet = new Set(d.deliveryDates);
-      dateSet.add(todayShipStr);
-      const packs = [];
-      allDeliveries.forEach((deliv) => {
-        if (!dateSet.has(deliv.date)) return;
-        if (['delivered','picked_up','cancelled'].includes(deliv.status)) return;
-        // Shape-only deliveries (catering boxes, FOH Placeholder) leave the
-        // pipeline at the dough stage — FOH bakes + boxes them fresh at
-        // fulfillment. BFP doesn't pack these, so they don't belong on
-        // the BFP pack list.
-        if (deliv._shapeOnly) return;
-        let items = [];
-        try { items = JSON.parse(deliv.lineItems || '[]'); } catch (_) {}
-        items.forEach((it) => {
-          let key = (it.sku || '').trim();
-          if (skuAliases[key]) key = skuAliases[key];
-          if (key !== d.sku) return;
-          const qty = Number(it.quantity) || 0;
-          if (qty <= 0) return;
-          // Use the line item's explicit case info ONLY. Falling back to
-          // ceil(qty / defaultCaseSize) produces misleading slots like
-          // "1×32" for a 15-pretzel order — reads as "one case of 32" when
-          // really it's 15 in a 32-capacity case. Without explicit case
-          // data, drop to "{qty}p" display (no slots, just the pretzel
-          // count). Manager can edit the delivery in the planner to attach
-          // case info if BFP needs to pack against it.
-          const explicitCs = Number(it.caseSize)  || 0;
-          const explicitCc = Number(it.caseCount) || 0;
-          const hasExplicitCases = explicitCs > 0 && explicitCc > 0;
-          packs.push({
-            deliveryId: deliv.deliveryId || '',
-            customer: deliv.customer || deliv.location || '?',
-            date:     deliv.date,
-            caseSize: hasExplicitCases ? explicitCs : 0,
-            caseCount: hasExplicitCases ? explicitCc : 0,
-            qty,
-          });
-        });
-      });
-      // Date then customer, then priority customers (Twisted Sugar) move to
-      // the top of the package queue without reshuffling either group.
-      packs.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.customer.localeCompare(b.customer));
-      const orderedPacks = sortPriorityCustomersFirst(packs);
-      if (orderedPacks.length > 0) {
-        const items = orderedPacks.map((p) => {
-          const dateLbl = p.date ? `${fmtDay(parseDate(p.date))} ${fmtShort(parseDate(p.date))}` : '';
-          // SKUs without standard cases (bees bats, plain bombs, cheese dip) display pretzel count instead.
-          const hasSlots = (p.caseSize > 0 && p.caseCount > 0 && p.deliveryId);
-          const countLbl = hasSlots
-            ? `${p.caseCount}×${p.caseSize}`
-            : `${p.qty}p`;
-
-          // Per-case slot buttons (checkboxes). Tap toggles the case_packed
-          // state for (deliveryId, sku, caseIndex). Only rendered when we
-          // have a discrete case structure to track.
-          let slotsHtml = '';
-          let allPacked = false;
-          if (hasSlots) {
-            const skuPacks = (packedCases[p.deliveryId] || {})[d.sku] || {};
-            let packedCount = 0;
-            const slots = [];
-            for (let i = 1; i <= p.caseCount; i++) {
-              const isPacked = !!skuPacks[i]?.packed;
-              if (isPacked) packedCount++;
-              slots.push(`<button type="button" class="pack-slot${isPacked ? ' packed' : ''}"
-                data-pack-toggle
-                data-delivery-id="${esc(p.deliveryId)}"
-                data-sku="${esc(d.sku)}"
-                data-case-size="${p.caseSize}"
-                data-case-index="${i}"
-                data-currently-packed="${isPacked ? '1' : '0'}"
-                aria-label="Case ${i} of ${p.caseCount}"
-                title="Case ${i} of ${p.caseCount}">${isPacked ? '✓' : ''}</button>`);
-            }
-            slotsHtml = `<span class="pack-slots">${slots.join('')}</span>`;
-            allPacked = packedCount >= p.caseCount;
-          }
-          const liCls = allPacked ? 'all-packed' : '';
-          const packBadge = priorityBadgeText(p, appLang);
-          const packBadgeHtml = packBadge ? `<span class="priority-badge">${esc(packBadge)}</span>` : '';
-          return `<li class="${liCls}">
-            <span class="pack-count">${esc(countLbl)}</span>
-            <span class="pack-cust">${esc(p.customer)}</span>
-            ${packBadgeHtml}
-            <span class="pack-date">${esc(dateLbl)}</span>
-            ${slotsHtml}
-          </li>`;
-        }).join('');
-        const totalCases = packs.reduce((s, p) => s + (p.caseCount || 0), 0);
-        const labelTxt = appLang === 'es' ? 'Cajas a empacar' : 'Cases to pack';
-        const totalLine = totalCases > 0
-          ? ` · <strong>${totalCases}</strong>`
-          : '';
-        packListHtml = `<div class="wpack-list">
-          <div class="wpack-label">${labelTxt}${totalLine}</div>
-          <ul>${items}</ul>
-        </div>`;
-      }
-    }
+    // Pack list (BFP only). Bake-allocation dates, plus today's deliveries
+    // when this card is for today. A future bake card does not pick up
+    // today's orders. Covered orders with no bake card use a ship-only card.
+    const packListHtml = isBFP ? renderBfpPackList(dateStr, d) : '';
 
     // ── Defer to tomorrow / undo / morning-priority note ──────────────────
     // Any production staff can defer, only from Today's view, and never onto
@@ -3313,7 +3334,8 @@
         <div class="wmeter-bar"><div class="wmeter-fill" style="width:${meterPct}%"></div></div>
       </div>` : '';
 
-    const allDone = items.length > 0 && items.every((d) => d.bucket === 'done');
+    const bakeItems = items.filter((d) => !d.shipOnly);
+    const allDone = bakeItems.length > 0 && bakeItems.every((d) => d.bucket === 'done');
     // Pretzel cards can all be done while cheese is still overdue. Don't
     // tell the crew to close the app until today's dip batches are done too.
     const celebrate = allDone && !dipsOutstanding(dateStr) ? `
@@ -3366,17 +3388,22 @@
                   || (dayState.bfpDone   || []).length > 0;
 
     const teamHas = type === 'shape' ? hasShape : hasBfp;
+    // Frozen stock can cover every bake and still leave cases to pack.
+    // Those ship-only cards are the bake tab's work for the day.
+    const shippingToday = type === 'bfp'
+      && dateStr === toDateStr(new Date())
+      && buildWorkerItems('bfp', dateStr).some((d) => d.shipOnly);
 
     if (userRole !== 'manager') {
       const dipsHtml = renderDipsSection(dateStr);
       // Worker views — keep existing "nothing today" behaviour when their team has no work.
       // Dip batches still render underneath so a clear pretzel day doesn't hide them.
-      if (!hasShape && !hasBfp) {
+      if (!hasShape && !hasBfp && !shippingToday) {
         return `<div class="no-prod">${t('nothing_today')}<br>
           <span style="font-size:13px;color:var(--gray-3)">${t('no_prod_extra')}</span>
         </div>${dipsHtml}`;
       }
-      if (!teamHas) {
+      if (!teamHas && !shippingToday) {
         const teamLabel = type === 'shape' ? t('shape_label') : t('bfp_label');
         return `<div class="no-prod" style="padding:32px 20px">${t('nothing_for', { team: teamLabel })}<br>
           <span style="font-size:13px;color:var(--gray-3)">${t('all_clear')}</span></div>${dipsHtml}`;
