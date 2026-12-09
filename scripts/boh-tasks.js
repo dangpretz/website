@@ -5,9 +5,10 @@
 // A number array is the same days for every team on the task. An object
 // gives each team its own days.
 //
-// cadence is informational. A task with no weekdays shows every day.
-// when: 'during' sits with the day's work. when: 'closing' is "before you leave"
-// and moves to the top of the list from CLOSING_SURFACE_HOUR (Denver) onward.
+// A task with no weekdays is daily. A task with weekdays is weekly.
+// Every task is done before the crew leaves. CLOSING_SURFACE_HOUR is when
+// that list moves above the pretzel cards (2:00pm Denver), or sooner when
+// there is nothing left to make.
 //
 // suggested: true means Drew has not signed off yet. They still show, so the
 // crew can try them. Two ideas are intentionally not in this list: logging
@@ -24,35 +25,35 @@ export const BOH_TASKS = [
     en: 'Clean up the work area',
     es: 'Limpia el área de trabajo',
     teams: ['shape', 'bfp'],
-    when: 'during',
+    when: 'closing',
   },
   {
     id: 'wipe-surfaces',
     en: 'Wipe down all surfaces',
     es: 'Limpia todas las superficies',
     teams: ['shape', 'bfp'],
-    when: 'during',
+    when: 'closing',
   },
   {
     id: 'sweep-floors',
     en: 'Sweep the floors',
     es: 'Barre los pisos',
     teams: ['shape', 'bfp'],
-    when: 'during',
+    when: 'closing',
   },
   {
     id: 'wash-dishes',
     en: 'Wash the dishes you used and put them in the dish drying area',
     es: 'Lava los trastes que usaste y ponlos en el área de secado',
     teams: ['shape', 'bfp'],
-    when: 'during',
+    when: 'closing',
   },
   {
     id: 'fridge-product',
     en: 'Put any product you used back in the fridge, labeled with the date it was opened',
     es: 'Regresa al refri lo que usaste, con la fecha en que se abrió',
     teams: ['shape', 'bfp'],
-    when: 'during',
+    when: 'closing',
   },
   {
     id: 'trash-recycling',
@@ -60,7 +61,7 @@ export const BOH_TASKS = [
     en: 'Take out the trash and recycling, and replace the liners',
     es: 'Saca la basura y el reciclaje, y pon bolsas nuevas',
     teams: ['shape', 'bfp'],
-    when: 'during',
+    when: 'closing',
   },
   {
     id: 'sanitize-sinks',
@@ -68,7 +69,7 @@ export const BOH_TASKS = [
     en: 'Sanitize the handwash and prep sinks, and restock soap and paper towels',
     es: 'Sanitiza los lavamanos y el fregadero de prep, y repón jabón y toallas',
     teams: ['shape', 'bfp'],
-    when: 'during',
+    when: 'closing',
   },
   {
     id: 'mop-floors',
@@ -106,8 +107,8 @@ export const BOH_TASKS = [
   },
   {
     id: 'clean-bathrooms',
-    en: 'Clean the bathrooms thoroughly',
-    es: 'Limpia los baños a fondo',
+    en: 'Clean the bathrooms thoroughly, restock toilet paper, soap, and paper towels, and mop the bathroom floor',
+    es: 'Limpia los baños a fondo, repón papel, jabón y toallas, y trapea el piso',
     teams: ['shape', 'bfp'],
     when: 'closing',
     // One team each, so the bathrooms are done twice a week.
@@ -118,7 +119,7 @@ export const BOH_TASKS = [
     en: 'Clean the line machine and change the line',
     es: 'Limpia la máquina de la línea y cambia la línea',
     teams: ['bfp'],
-    when: 'during',
+    when: 'closing',
     weekdays: [1],
   },
   {
@@ -154,7 +155,7 @@ export const BOH_TASKS = [
     en: 'Restock packaging and labels, and tell a manager if something is low',
     es: 'Repón empaques y etiquetas, y avisa si algo está bajo',
     teams: ['bfp'],
-    when: 'during',
+    when: 'closing',
     weekdays: [2],
   },
 ];
@@ -215,6 +216,66 @@ export function resolveBohCompletions(rows) {
 export function shouldSurfaceClosing(hour, productionClear = false) {
   if (productionClear) return true;
   return Number(hour) >= CLOSING_SURFACE_HOUR;
+}
+
+export function isWeeklyTask(task) {
+  return !!(task && task.weekdays);
+}
+
+const WEEKDAYS_ES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const WEEKDAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export function weekdayName(index, lang) {
+  const names = lang === 'es' ? WEEKDAYS_ES : WEEKDAYS_EN;
+  return names[index] || '';
+}
+
+export function addCalendarDays(dateStr, days) {
+  const [year, month, day] = String(dateStr || '').split('-').map(Number);
+  if (!year || !month || !day) return '';
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCDate(date.getUTCDate() + days);
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  return `${date.getUTCFullYear()}-${mm}-${dd}`;
+}
+
+export function mondayOf(dateStr) {
+  const weekday = weekdayOf(dateStr);
+  if (weekday < 0) return '';
+  const back = weekday === 0 ? 6 : weekday - 1;
+  return addCalendarDays(dateStr, -back);
+}
+
+// One row per weekly task on its day this week (Monday through Sunday).
+// status is done, open (today, not done), missed (earlier day), or upcoming.
+export function weeklyOutlook(team, todayStr, completions, tasks = BOH_TASKS) {
+  const start = mondayOf(todayStr);
+  if (!start) return [];
+  const doneMap = completions || {};
+  const rows = [];
+  (tasks || []).forEach((task) => {
+    if (!task || task.enabled === false || !isWeeklyTask(task)) return;
+    if (!Array.isArray(task.teams) || !task.teams.includes(team)) return;
+    daysFor(task, team).forEach((weekday) => {
+      const offset = weekday === 0 ? 6 : weekday - 1;
+      const date = addCalendarDays(start, offset);
+      const hit = doneMap[completionKey(team, date, task.id)];
+      let status = 'upcoming';
+      if (date < todayStr) status = hit && hit.done ? 'done' : 'missed';
+      else if (date === todayStr) status = hit && hit.done ? 'done' : 'open';
+      rows.push({
+        task,
+        date,
+        weekday,
+        status,
+        staffName: hit && hit.done ? (hit.staffName || '') : '',
+        timeStamp: hit && hit.done ? (hit.timeStamp || '') : '',
+      });
+    });
+  });
+  rows.sort((a, b) => a.date.localeCompare(b.date) || a.task.id.localeCompare(b.task.id));
+  return rows;
 }
 
 export function formatTaskClock(iso, lang) {

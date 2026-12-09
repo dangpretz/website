@@ -12,6 +12,65 @@ Open pull requests that also edit this page, and that this change does not try t
 
 Planning math, batch caps, and tray sizes are unchanged. Those three PRs will conflict in `static/production/index.html` when they merge.
 
+## Second pass (Drew's review)
+
+Staff use this on a phone. Everything below was checked at 390×844. Body text is 16px or larger. The main button is full width and at least 56px tall. Nothing sits in a side-by-side pair of buttons. The page does not scroll sideways.
+
+### How progress is recorded
+
+The old card showed the same count four ways (big number, dots, the number again between − and +, a pretzel box, and a bar), plus a scan field and two postpone buttons next to each other. A new person could not tell what one tap meant.
+
+Each card now has one job sentence, one count line, and one red button.
+
+- Dough: "Terminé una tanda (24 pretzels)" / "I finished a batch (24 pretzels)". The count is "3 de 9 tandas listas".
+- Bake: "Terminé una charola (2 pretzels)" / "I finished a tray". Then step 2 is a sentence (put the trays in the freezer — not a second counter). Step 3 is "Cerré y etiqueté una caja" / "I closed a box and labeled it", plus a full-width row per box.
+- Undo is a separate full-width button under the red one, not beside it.
+- Postpone, undo-postpone, and the typed pretzel count are inside "Más opciones".
+
+That is one way to add work and one way to take it back. The typed count is only for fixing a wrong number.
+
+![Mammoth dough card before, 390px](production-planner-ux/before-dough-mammoth-card.png)
+
+![Mammoth dough card after, 390px](production-planner-ux/after-dough-mammoth-card.png)
+
+![Mammoth bake card before, 390px](production-planner-ux/before-bfp-mammoth-phone.png)
+
+![Mammoth bake card after, 390px](production-planner-ux/after-bfp-mammoth-card.png)
+
+Full screens:
+
+![Dough screen, 390px](production-planner-ux/after-dough-full.png)
+
+![Bake screen, 390px](production-planner-ux/after-bfp-full.png)
+
+### What left the staff screens
+
+- Bake / freeze / pack no longer shows any dips.
+- Dough no longer shows hot ranch, sweet cream, or house mustard. Cheese dip stays, as "Terminé una tanda de queso", with no on-hand inventory number.
+- The on-hand inventory editor, FOH-per-day, and runway figures were on the dip cards. Staff do not need them to make the batch. They stay on the manager and FOH views.
+- The dough/frozen counts that used to sit under Detalles are gone from the staff card.
+- Ingredient scans are not on each dough card.
+
+### Cleaning list
+
+Every task is "Antes de irte" / "Before you leave". There is no "while you work" group. Daily tasks are under "Hoy (diario)". Weekly tasks that fall today are tappable and tagged with the weekday. "Qué toca esta semana" lists each weekly task with its day and whether it is done, missed, today, or not yet. Mop and fridge cleaning stay weekly (dough mop Tuesday, bake mop Saturday, fridge rollout Thursday for bake). Bathrooms now include restocking paper, soap, and towels, and mopping the bathroom floor. Edit the list in `scripts/boh-tasks.js`.
+
+### Lot tracking (barcodes only)
+
+The DPC lot is the dough day, `YYMMDD`. December 9, 2026 is `261209`. The dough screen says "Lote de hoy: 261209". Every ingredient scanned that day is stored with that lot. The bake card tells them to write that lot on the box. The lot is the dough date of the pretzels being packed (oldest dough still in the queue for that product), not the bake day. Pack taps and bake logs save the lot on the production row.
+
+There is no lot photo. If the camera cannot read a code, "No se lee" opens the type-in field. A USB scanner still works in that field. Supplier lot and expiry are saved only when they are already inside a GS1-128 barcode.
+
+iPhone Safari has no `BarcodeDetector`. The button opens the rear camera with `getUserMedia` (HTTPS only). Chrome uses `BarcodeDetector` when the phone has it. Otherwise frames are read with a bundled ZXing decoder (`scripts/vendor/zxing-browser.js`), loaded only after the tap. If permission is denied, the screen says to allow the camera in Settings and to type the code.
+
+![Camera open, mocked preview, 390px](production-planner-ux/after-dough-camera.png)
+
+Manager view only (not on the staff screens): "Buscar un ingrediente". Type a name or barcode. It lists the lot days that code was scanned and the customers whose boxes were checked with that lot.
+
+What is still missing for a full recall: an order is linked only when someone taps the box, because that tap stores the lot and the delivery id together. A delivery that shipped without a pack tap is not in the list. The delivery log itself does not store a dough lot. Old rows from before this change have no lot.
+
+Recipe use when a dough batch is logged is unchanged. Scanning does not deduct ingredients.
+
 ## Before
 
 `?role=dough` did not open the dough screen. It opened the manager planner: worker counts, capacity, every SKU, and the dips block.

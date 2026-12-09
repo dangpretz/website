@@ -5,10 +5,12 @@ import {
   CLOSING_SURFACE_HOUR,
   completionKey,
   formatTaskClock,
+  isWeeklyTask,
   resolveBohCompletions,
   shouldSurfaceClosing,
   tasksForTeam,
   weekdayOf,
+  weeklyOutlook,
 } from './boh-tasks.js';
 
 const WED = '2026-12-09';
@@ -72,6 +74,34 @@ describe('tasksForTeam', () => {
       tasksForTeam(WED, 'shape', hidden).some((task) => task.id === 'trash-recycling'),
       false,
     );
+  });
+
+  it('treats every task as before-you-leave, and bathrooms include restock and mop', () => {
+    assert.ok(BOH_TASKS.every((task) => task.when === 'closing'));
+    const bathrooms = BOH_TASKS.find((task) => task.id === 'clean-bathrooms');
+    assert.match(bathrooms.es, /repón papel, jabón y toallas, y trapea el piso/);
+    assert.equal(isWeeklyTask(bathrooms), true);
+    assert.equal(isWeeklyTask(BOH_TASKS.find((task) => task.id === 'sweep-floors')), false);
+    assert.equal(isWeeklyTask(BOH_TASKS.find((task) => task.id === 'mop-floors')), true);
+  });
+
+  it('shows the week with missed, today, and upcoming weekly tasks', () => {
+    const rows = weeklyOutlook('shape', WED, {});
+    const mop = rows.find((row) => row.task.id === 'mop-floors');
+    const baths = rows.find((row) => row.task.id === 'clean-bathrooms');
+    const tables = rows.find((row) => row.task.id === 'pull-tables');
+    assert.equal(mop.date, '2026-12-08');
+    assert.equal(mop.status, 'missed');
+    assert.equal(tables.date, WED);
+    assert.equal(tables.status, 'open');
+    assert.equal(baths.status, 'upcoming');
+    const done = weeklyOutlook('shape', WED, {
+      [completionKey('shape', '2026-12-08', 'mop-floors')]: {
+        done: true, staffName: 'Julia', timeStamp: '2026-12-08T20:00:00.000Z',
+      },
+    });
+    assert.equal(done.find((row) => row.task.id === 'mop-floors').status, 'done');
+    assert.equal(done.find((row) => row.task.id === 'mop-floors').staffName, 'Julia');
   });
 
   it('does not include temps or pest traps', () => {
