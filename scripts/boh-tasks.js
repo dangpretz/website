@@ -205,6 +205,84 @@ export function taskDetail(task, lang) {
   return lang === 'en' ? task.en : task.es;
 }
 
+// One line under the short label. Wording comes from the long instruction.
+const TASK_HINTS = {
+  'cleanup-area': {
+    es: 'Deja limpia el área donde trabajaste',
+    en: 'Clean up the area where you worked',
+  },
+  'wipe-surfaces': {
+    es: 'Limpia todas las superficies de trabajo',
+    en: 'Wipe down all of the work surfaces',
+  },
+  'sweep-floors': {
+    es: 'Barre los pisos del área de trabajo',
+    en: 'Sweep the floors in the work area',
+  },
+  'wash-dishes': {
+    es: 'Lava los trastes y déjalos en el secado',
+    en: 'Wash the dishes and leave them drying',
+  },
+  'fridge-product': {
+    es: 'Regresa al refri lo usado, con la fecha',
+    en: 'Put used product back, labeled with the date',
+  },
+  'trash-recycling': {
+    es: 'Saca la basura y el reciclaje, pon bolsas nuevas',
+    en: 'Take out trash and recycling, replace the liners',
+  },
+  'sanitize-sinks': {
+    es: 'Sanitiza lavamanos y fregadero, y repón jabón',
+    en: 'Sanitize the sinks and restock soap and towels',
+  },
+  'mop-floors': {
+    es: 'Trapea los pisos de la cocina',
+    en: 'Mop the floors in the kitchen',
+  },
+  'pull-tables': {
+    es: 'Saca las mesas y barre debajo de ellas',
+    en: 'Pull out the tables and sweep underneath',
+  },
+  'roll-fridges': {
+    es: 'Saca los refrigeradores y trapea detrás',
+    en: 'Roll out the refrigerators and mop behind',
+  },
+  'organize-ingredients': {
+    es: 'Organiza secos y refri, y tira lo vencido',
+    en: 'Organize dry goods and fridge, toss what expired',
+  },
+  'clean-bathrooms': {
+    es: 'Limpia los baños, repón papel y trapea',
+    en: 'Clean the bathrooms, restock paper, and mop',
+  },
+  'clean-line': {
+    es: 'Limpia la máquina de la línea y cámbiala',
+    en: 'Clean the line machine and change the line',
+  },
+  'clean-fridge-insides': {
+    es: 'Limpia por dentro los refri y congeladores',
+    en: 'Clean the inside of the fridges and freezers',
+  },
+  'clean-ovens': {
+    es: 'Limpia los hornos, el proofer y las charolas',
+    en: 'Wipe the ovens and clean the proofer and racks',
+  },
+  'clean-mixer': {
+    es: 'Limpia bien la batidora y la laminadora',
+    en: 'Wipe down the mixer and the dough sheeter',
+  },
+  'restock-packaging': {
+    es: 'Repón empaques y etiquetas, y avisa si falta',
+    en: 'Restock packaging and labels, and report lows',
+  },
+};
+
+export function taskHint(task, lang) {
+  const hint = task && TASK_HINTS[task.id];
+  if (!hint) return '';
+  return lang === 'en' ? hint.en : hint.es;
+}
+
 export function tasksForTeam(dateStr, team, tasks = BOH_TASKS) {
   const weekday = weekdayOf(dateStr);
   return (tasks || []).filter((task) => {

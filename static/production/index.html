@@ -1321,6 +1321,19 @@
       background: #fff; border-radius: 10px; padding: 8px 12px; margin: 0 0 8px;
     }
     .task-primary { font-size: 16px; }
+    .task-hint { display: block; margin-top: 2px; font: 500 14px/1.3 'Manrope', sans-serif; color: #777; }
+    .goal-num { font: 800 28px/1.15 'Manrope', sans-serif; color: var(--dark); margin-top: 4px; }
+    .goal-sub { font: 600 16px/1.3 'Manrope', sans-serif; color: #333; margin-top: 2px; }
+    .goal-bar { height: 12px; background: #eee; border-radius: 8px; margin: 8px 0 12px; overflow: hidden; }
+    .goal-bar > span { display: block; height: 100%; background: var(--red); }
+    .n-step { display: flex; align-items: center; gap: 8px; }
+    .n-step button {
+      flex: 1; min-height: 56px; border: none; border-radius: 12px;
+      background: var(--dark); color: #fff; font: 800 28px/1 'Manrope', sans-serif; cursor: pointer;
+    }
+    .n-val { min-width: 56px; text-align: center; font: 800 28px/1 'Manrope', sans-serif; }
+    .order-total { font: 800 18px/1.3 'Manrope', sans-serif; margin-top: 2px; }
+    .order-line { font-size: 16px; }
     .more-menu > summary { min-height: 48px; font-size: 16px; }
   </style>
 </head>
@@ -1593,6 +1606,7 @@
     resolveBohCompletions,
     shouldSurfaceClosing,
     taskDetail,
+    taskHint,
     taskLabel,
     tasksForTeam,
     weekdayName,
@@ -3887,6 +3901,7 @@
             <span class="task-box" aria-hidden="true">${done ? '✓' : ''}</span>
             <span class="task-main">
               <span class="task-primary">${esc(taskLabel(task, appLang))}</span>
+              <span class="task-hint">${esc(taskHint(task, appLang))}</span>
               ${who ? `<span class="task-who">${esc(who)}</span>` : ''}
             </span>
           </button>
@@ -3923,52 +3938,74 @@
     </section>`;
   }
 
-  function renderStaffBatchRow(type, dateStr, d) {
-    const bs = getBatchSize(d.sku) || 1;
-    const made = Math.max(0, Math.round(getCurrentPretzels(type, dateStr, d.sku) / bs));
-    const total = Math.max(0, Math.round(d.totalBatches));
-    const done = total > 0 && made >= total;
-    const count = tx(`${made} de ${total} tandas`, `${made} of ${total} batches`);
-    const label = done
-      ? tx('Listo', 'Done')
-      : tx('Terminé una tanda', 'I finished a batch');
-    const key = `${type}|${dateStr}|${d.sku}`;
-    return `<article class="sku-card" data-sku-card="${esc(d.sku)}">
-      <div class="sku-line">
-        <span class="sku-name">${esc(skuDisplayName(d.sku))}</span>
-        <span class="sku-count">${esc(count)}</span>
+  function batchWord(n) {
+    if (appLang === 'es') return n === 1 ? 'tanda' : 'tandas';
+    return n === 1 ? 'batch' : 'batches';
+  }
+
+  function renderBatchGoal(opts) {
+    const made = Math.max(0, opts.made);
+    const total = Math.max(0, opts.total);
+    const left = Math.max(0, total - made);
+    const pct = total > 0 ? Math.min(100, Math.round((made / total) * 100)) : (made > 0 ? 100 : 0);
+    const goal = tx(`Hoy: ${total} ${batchWord(total)}`, `Today: ${total} ${batchWord(total)}`);
+    const status = tx(`Hechas ${made} · Faltan ${left}`, `Done ${made} · ${left} left`);
+    const register = tx('Registrar 1 tanda', 'Log 1 batch');
+    return `<article class="sku-card" data-sku-card="${esc(opts.sku)}" data-remaining="${left}" ${opts.attrs || ''}>
+      <p class="sku-name">${esc(opts.name)}</p>
+      <p class="goal-num">${esc(goal)}</p>
+      <p class="goal-sub">${esc(status)}</p>
+      <div class="goal-bar" aria-hidden="true"><span style="width:${pct}%"></span></div>
+      <div class="n-step">
+        <button type="button" data-batch-n="-1" aria-label="${esc(tx('Menos', 'Less'))}">−</button>
+        <span class="n-val" data-n>1</span>
+        <button type="button" data-batch-n="1" aria-label="${esc(tx('Más', 'More'))}">+</button>
       </div>
-      <button type="button" class="primary-action" data-log-step data-key="${esc(key)}" data-delta="1" ${done ? 'disabled' : ''}>${esc(label)}</button>
+      <button type="button" class="primary-action" data-register ${opts.register}>${esc(register)}</button>
       <details class="more-menu">
         <summary>···</summary>
-        <button type="button" class="undo-action" data-log-step data-key="${esc(key)}" data-delta="-1" ${made <= 0 ? 'disabled' : ''}>${esc(tx('Deshacer', 'Undo'))}</button>
+        <button type="button" class="undo-action" ${opts.undo} ${made <= 0 ? 'disabled' : ''}>${esc(tx('Deshacer', 'Undo'))}</button>
       </details>
     </article>`;
   }
 
-  function renderCheeseStaffRow(dateStr) {
+  function renderStaffBatchRow(type, dateStr, d) {
+    const bs = getBatchSize(d.sku) || 1;
+    const made = Math.max(0, Math.round(getCurrentPretzels(type, dateStr, d.sku) / bs));
+    const total = Math.max(0, Math.round(d.totalBatches));
+    const key = `${type}|${dateStr}|${d.sku}`;
+    return renderBatchGoal({
+      sku: d.sku,
+      name: skuDisplayName(d.sku),
+      made,
+      total,
+      register: `data-register-batches data-key="${esc(key)}"`,
+      undo: `data-log-step data-key="${esc(key)}" data-delta="-1"`,
+    });
+  }
+
+  function cheeseGoal(dateStr) {
     const report = getInventoryReportLocal();
     const planned = planDipSchedule(CHEESE_KEY, dateStr, report);
-    if (!planned) return '';
+    if (!planned) return null;
     const dayCount = planned.planSched.batches.filter((b) => b.date === dateStr).length;
     const made = Math.max(0, Math.round(planned.todayMadeBatches));
-    const total = Math.max(dayCount, made);
-    if (total <= 0) return '';
-    const showTotal = dayCount > 0 ? dayCount : total;
-    const finished = made >= showTotal && showTotal > 0;
-    const count = tx(`${made} de ${showTotal} tandas`, `${made} of ${showTotal} batches`);
-    const label = finished ? tx('Listo', 'Done') : tx('Terminé una tanda', 'I finished a batch');
-    return `<article class="sku-card" data-sku-card="${esc(CHEESE_KEY)}">
-      <div class="sku-line">
-        <span class="sku-name">${esc(tx('Salsa de queso', 'Cheese dip'))}</span>
-        <span class="sku-count">${esc(count)}</span>
-      </div>
-      <button type="button" class="primary-action" data-dip-step data-sku="${esc(CHEESE_KEY)}" data-size="single" data-delta="1" ${finished ? 'disabled' : ''}>${esc(label)}</button>
-      <details class="more-menu">
-        <summary>···</summary>
-        <button type="button" class="undo-action" data-dip-step data-sku="${esc(CHEESE_KEY)}" data-size="single" data-delta="-1" ${made <= 0 ? 'disabled' : ''}>${esc(tx('Deshacer', 'Undo'))}</button>
-      </details>
-    </article>`;
+    const total = dayCount > 0 ? dayCount : made;
+    if (total <= 0 && made <= 0) return null;
+    return { made, total: Math.max(total, made) };
+  }
+
+  function renderCheeseStaffRow(dateStr) {
+    const goal = cheeseGoal(dateStr);
+    if (!goal) return '';
+    return renderBatchGoal({
+      sku: CHEESE_KEY,
+      name: tx('Salsa de queso', 'Cheese dip'),
+      made: goal.made,
+      total: goal.total,
+      register: `data-register-dip data-sku="${esc(CHEESE_KEY)}"`,
+      undo: `data-dip-step data-sku="${esc(CHEESE_KEY)}" data-size="single" data-delta="-1"`,
+    });
   }
 
   function staffOrders(dateStr) {
@@ -4029,6 +4066,14 @@
     return orders;
   }
 
+  function bagsInCase(sku) {
+    const cfg = skuConfig[sku] || {};
+    const count = Number(cfg.bagsPerCase) || 0;
+    const each = Number(cfg.pretzelsPerBag) || 0;
+    if (count > 0 && each > 0) return { count, each };
+    return null;
+  }
+
   function linePack(line) {
     const size = getCaseSize(line.sku);
     const pretzels = packoutPretzels(line, size);
@@ -4055,15 +4100,32 @@
     const lines = order.lines.map((line) => {
       const name = skuDisplayName(line.sku);
       const pack = linePack(line);
-      const count = pack.cases > 0 && pack.packSize > 0
-        ? `${pack.cases} × ${pack.packSize}`
-        : String(pack.pretzels);
-      return `<p class="order-line">${esc(count)} · ${esc(name)}</p>`;
+      const bags = bagsInCase(line.sku);
+      let count;
+      if (pack.cases > 0 && bags) {
+        count = tx(
+          `${pack.cases} cajas · ${bags.count} bolsas de ${bags.each}`,
+          `${pack.cases} boxes · ${bags.count} bags of ${bags.each}`,
+        );
+      } else if (pack.cases > 0 && pack.packSize > 0) {
+        count = tx(
+          `${pack.cases} cajas · ${pack.packSize} pretzels por caja (${pack.pretzels})`,
+          `${pack.cases} boxes · ${pack.packSize} pretzels per box (${pack.pretzels})`,
+        );
+      } else {
+        count = String(pack.pretzels);
+      }
+      return `<p class="order-line">${esc(count)}<br>${esc(name)}</p>`;
     }).join('');
+    const boxTotal = order.lines.reduce((sum, line) => sum + (linePack(line).cases || 0), 0);
+    const boxLine = boxTotal > 0
+      ? `<p class="order-total">${esc(tx(`${boxTotal} cajas en total`, `${boxTotal} boxes in total`))}</p>`
+      : '';
     const done = orderFullyPacked(order);
     const label = done ? tx('Listo', 'Done') : tx('Pedido listo', 'Order is done');
     return `<article class="order-card" data-order-card="${esc(order.deliveryId)}">
       <p class="order-who">${esc(order.customer)}${when ? ' · ' + esc(when) : ''}</p>
+      ${boxLine}
       ${lines}
       <button type="button" class="primary-action" data-order-done data-delivery-id="${esc(order.deliveryId)}" data-packed="1" ${done ? 'disabled' : ''}>${esc(label)}</button>
       <details class="more-menu">
@@ -4079,12 +4141,18 @@
       const items = buildWorkerItems('shape', dateStr).filter((d) => !DIP_CONFIG[d.sku]);
       const rows = items.map((d) => renderStaffBatchRow('shape', dateStr, d)).join('');
       const cheese = renderCheeseStaffRow(dateStr);
+      const cheeseCount = cheeseGoal(dateStr);
+      const totalBatches = items.reduce((sum, item) => sum + Math.max(0, Math.round(item.totalBatches)), 0)
+        + (cheeseCount ? cheeseCount.total : 0);
       const empty = (!rows && !cheese)
         ? `<p class="staff-empty">${esc(tx('Nada que formar hoy', 'Nothing to shape today'))}</p>`
         : '';
+      const totalLine = totalBatches > 0
+        ? `<p class="staff-note">${esc(tx(`Total hoy: ${totalBatches} ${batchWord(totalBatches)}`, `Today's total: ${totalBatches} ${batchWord(totalBatches)}`))}</p>`
+        : '';
       return `<div class="staff-screen">
         <h2 class="staff-h">${esc(tx('Hoy', 'Today'))}</h2>
-        ${empty}${rows}${cheese}
+        ${totalLine}${empty}${rows}${cheese}
         <h2 class="staff-h">${esc(tx('Ingredientes de hoy', "Today's ingredients"))}</h2>
         ${renderDayScan(dateStr)}
         ${cleaning}
@@ -5721,6 +5789,38 @@
     render();
   }
 
+  async function logShapeBatches(dateStr, sku, count) {
+    const n = Math.max(1, Number(count) || 1);
+    for (let i = 0; i < n; i += 1) {
+      await appendLog(PRODUCTION_LOG, {
+        action: 'shape_done',
+        date: dateStr,
+        completions: JSON.stringify([{ sku, batches: 1 }]),
+        workers: getWorkers('shape', dateStr),
+        lot: lotCodeFromDate(dateStr),
+        timeStamp: new Date().toISOString(),
+      });
+    }
+    await loadProduction();
+    schedule = buildOptimalSchedule();
+    render();
+  }
+
+  async function logCheeseBatches(dateStr, sku, count) {
+    const n = Math.max(1, Number(count) || 1);
+    for (let i = 0; i < n; i += 1) {
+      await appendLog(PRODUCTION_LOG, {
+        action: 'cheese_done',
+        date: dateStr,
+        completions: JSON.stringify([{ sku, batches: 1, size: 'single' }]),
+        timeStamp: new Date().toISOString(),
+      });
+    }
+    await loadProduction();
+    schedule = buildOptimalSchedule();
+    render();
+  }
+
   function bumpStepper(type, dateStr, sku, deltaSign) {
     // deltaSign is +1 or -1 — actual increment is the SKU's stepDelta (batch or tray).
     // The pending change is only that tap, not the gap back to a stale total.
@@ -6250,6 +6350,54 @@
         const [type, dateStr, sku] = btn.dataset.key.split('|');
         const delta = parseInt(btn.dataset.delta, 10);
         bumpStepper(type, dateStr, sku, delta);
+      });
+    });
+    const askOver = () => window.confirm(tx(
+      'Esto pasa de la meta de hoy. ¿Seguir?',
+      "This is past today's goal. Continue?",
+    ));
+    document.querySelectorAll('[data-batch-n]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.sku-card');
+        const num = card && card.querySelector('[data-n]');
+        const reg = card && card.querySelector('[data-register]');
+        if (!card || !num) return;
+        let n = Number(num.textContent) || 1;
+        const remaining = Number(card.dataset.remaining || 0);
+        if (Number(btn.dataset.batchN) < 0) {
+          n = Math.max(1, n - 1);
+          if (n <= remaining) delete card.dataset.over;
+        } else {
+          const next = n + 1;
+          if (next > remaining && card.dataset.over !== '1' && !askOver()) return;
+          if (next > remaining) card.dataset.over = '1';
+          n = next;
+        }
+        num.textContent = String(n);
+        if (reg) {
+          reg.textContent = tx(`Registrar ${n} ${batchWord(n)}`, `Log ${n} ${batchWord(n)}`);
+        }
+      });
+    });
+    document.querySelectorAll('[data-register]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.dataset.busy === '1') return;
+        const card = btn.closest('.sku-card');
+        const n = Number(card && card.querySelector('[data-n]') && card.querySelector('[data-n]').textContent) || 1;
+        const remaining = Number((card && card.dataset.remaining) || 0);
+        if (n > remaining && (!card || card.dataset.over !== '1') && !askOver()) return;
+        btn.dataset.busy = '1';
+        try {
+          if (btn.hasAttribute('data-register-batches')) {
+            const parts = (btn.dataset.key || '').split('|');
+            await logShapeBatches(parts[1], parts.slice(2).join('|'), n);
+          } else {
+            await logCheeseBatches(toDateStr(currentDate), btn.dataset.sku, n);
+          }
+        } catch (err) {
+          btn.dataset.busy = '0';
+          showStepperError();
+        }
       });
     });
     document.querySelectorAll('[data-scroll-sku]').forEach(btn => {
