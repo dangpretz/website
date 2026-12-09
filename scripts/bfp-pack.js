@@ -222,6 +222,19 @@ export function ordersOnBakeDay({
 }
 
 /**
+ * Pretzels in a packed line. Cases times the catalog pack size.
+ * The line's quantity field can disagree (a 4×32 order stored as 144).
+ */
+export function packoutPretzels(line, catalogSize) {
+  const cases = Number(line && line.caseCount) || 0;
+  const size = Number(catalogSize) > 0
+    ? Number(catalogSize)
+    : (Number(line && line.caseSize) || 0);
+  if (cases > 0 && size > 0) return cases * size;
+  return Number(line && line.qty) || 0;
+}
+
+/**
  * Prior-day completion cue. Only the previous calendar day counts.
  * The cue is display-only ("carried over from yesterday"); it is not
  * used when the schedule is computed. Summing every earlier log date

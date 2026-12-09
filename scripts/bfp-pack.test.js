@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import {
   ordersOnBakeDay,
   packDateSet,
+  packoutPretzels,
   packsForSku,
   previousCalendarDay,
   priorCompletions,
@@ -342,6 +343,15 @@ describe('production page wiring', () => {
       })],
     });
     assert.equal(leavingToday.length, 0);
+  });
+
+  it('counts pretzels as cases times the catalog pack size, not the line quantity', () => {
+    assert.equal(packoutPretzels({
+      caseCount: 4, caseSize: 72, qty: 144,
+    }, 32), 128);
+    assert.equal(packoutPretzels({
+      caseCount: 8, caseSize: 25, qty: 200,
+    }, 25), 200);
   });
 
   it('builds ship-only cards for today and skips the zero-work filter', () => {

@@ -1579,10 +1579,11 @@
   import {
     ordersOnBakeDay,
     packDateSet,
+    packoutPretzels,
     packsForSku,
     priorCompletions,
     shipOnlyCards,
-  } from '../../scripts/bfp-pack.js?v=2026-12-09-orders';
+  } from '../../scripts/bfp-pack.js?v=2026-12-09-packout';
   import { pretzelDeltaToAppend } from '../../scripts/stepper-delta.js?v=2026-12-09-stepper';
   import {
     BOH_TASKS,
@@ -4028,6 +4029,14 @@
     return orders;
   }
 
+  function linePack(line) {
+    const size = getCaseSize(line.sku);
+    const pretzels = packoutPretzels(line, size);
+    const cases = Number(line.caseCount) || 0;
+    const packSize = size > 0 ? size : (Number(line.caseSize) || 0);
+    return { pretzels, cases, packSize };
+  }
+
   function orderFullyPacked(order) {
     return order.lines.every((line) => {
       const packs = ((packedCases[order.deliveryId] || {})[line.sku]) || {};
@@ -4045,9 +4054,10 @@
       : '';
     const lines = order.lines.map((line) => {
       const name = skuDisplayName(line.sku);
-      const count = line.caseCount > 0
-        ? `${line.caseCount} × ${line.caseSize}`
-        : String(line.qty);
+      const pack = linePack(line);
+      const count = pack.cases > 0 && pack.packSize > 0
+        ? `${pack.cases} × ${pack.packSize}`
+        : String(pack.pretzels);
       return `<p class="order-line">${esc(count)} · ${esc(name)}</p>`;
     }).join('');
     const done = orderFullyPacked(order);
@@ -4080,11 +4090,23 @@
         ${cleaning}
       </div>`;
     }
-    const items = buildWorkerItems('bfp', dateStr).filter((d) => !d.shipOnly);
-    const bake = items.length
-      ? items.map((d) => `<p class="bake-line">${esc(skuDisplayName(d.sku))} · ${Math.max(0, Math.round(d.origP))}</p>`).join('')
+    const ordersForDay = staffOrders(dateStr);
+    const bakeNeed = new Map();
+    ordersForDay.forEach((order) => {
+      order.lines.forEach((line) => {
+        bakeNeed.set(line.sku, (bakeNeed.get(line.sku) || 0) + linePack(line).pretzels);
+      });
+    });
+    // A full batch the planner added on top of the orders stays on the list.
+    buildWorkerItems('bfp', dateStr).forEach((item) => {
+      if (item.shipOnly) return;
+      const scheduled = Math.max(0, Math.round(item.origP));
+      if (scheduled > (bakeNeed.get(item.sku) || 0)) bakeNeed.set(item.sku, scheduled);
+    });
+    const bake = bakeNeed.size
+      ? [...bakeNeed.entries()].map(([sku, pretzels]) => `<p class="bake-line">${esc(skuDisplayName(sku))} · ${pretzels}</p>`).join('')
       : `<p class="staff-empty">${esc(tx('Nada que hornear', 'Nothing to bake'))}</p>`;
-    const orders = staffOrders(dateStr).map((order) => renderOrderCard(order)).join('');
+    const orders = ordersForDay.map((order) => renderOrderCard(order)).join('');
     const orderEmpty = orders
       ? ''
       : `<p class="staff-empty">${esc(tx('Sin pedidos hoy', 'No orders today'))}</p>`;
@@ -5658,13 +5680,15 @@
     const completions = [];
     const rows = [];
     order.lines.forEach((line) => {
+      const pack = linePack(line);
       const bs = getBatchSize(line.sku);
-      if (bs > 0 && line.qty > 0) {
-        completions.push({ sku: line.sku, batches: (packed ? line.qty : -line.qty) / bs });
+      if (bs > 0 && pack.pretzels > 0) {
+        const signed = packed ? pack.pretzels : -pack.pretzels;
+        completions.push({ sku: line.sku, batches: signed / bs });
       }
-      const lots = doughLotsForSku(line.sku, line.qty).join(',');
-      const count = line.caseCount > 0 ? line.caseCount : 1;
-      const size = line.caseCount > 0 ? line.caseSize : line.qty;
+      const lots = doughLotsForSku(line.sku, pack.pretzels).join(',');
+      const count = pack.cases > 0 ? pack.cases : 1;
+      const size = pack.cases > 0 ? pack.packSize : pack.pretzels;
       for (let i = 1; i <= count; i += 1) {
         rows.push({
           action: 'case_packed',
