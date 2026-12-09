@@ -57,7 +57,7 @@ Every task is "Antes de irte" / "Before you leave". There is no "while you work"
 
 ### Lot tracking (barcodes only)
 
-The DPC lot is the dough day, `YYMMDD`. December 9, 2026 is `261209`. The dough screen says "Lote de hoy: 261209". Every ingredient scanned that day is stored with that lot. The bake card tells them to write that lot on the box. The lot is the dough date of the pretzels being packed (oldest dough still in the queue for that product), not the bake day. Pack taps and bake logs save the lot on the production row.
+The DPC lot is the dough day, `YYMMDD`. December 9, 2026 is `261209`. The dough screen says "Lote de hoy: 261209". Every ingredient scanned that day is stored with that lot. This repo does not print box or bag labels. `static/barcode-lookup` and the delivery planner only store barcodes someone already scanned onto a delivery. Receiving scans supplier barcodes. There is no label layout, no barcode image, and no print stylesheet for product labels. Whatever prints the barcode sticker sits outside this website. The bake card therefore says "Pon la etiqueta con código de barras" / "Put the barcode label on the box." The lot is still saved automatically when they press the box button. Staff are not asked to write the lot by hand.
 
 There is no lot photo. If the camera cannot read a code, "No se lee" opens the type-in field. A USB scanner still works in that field. Supplier lot and expiry are saved only when they are already inside a GS1-128 barcode.
 

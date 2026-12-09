@@ -713,10 +713,12 @@
 
     /* Status section headers above grouped cards */
     .status-section-label {
-      font: 800 18px/1.3 'Manrope', sans-serif; color: var(--dark);
+      font: 700 16px/1.3 'Manrope', sans-serif; color: #eee;
       text-transform: none; letter-spacing: 0;
-      padding: 16px 4px 8px;
+      padding: 4px 4px 4px;
     }
+    .status-section-label .bi-es,
+    .status-section-label .bi-en { color: #eee; }
     .status-section-label.pending  { color: var(--red); }
     .status-section-label.progress { color: #0C447C; }
     .status-section-label.done     { color: var(--green); }
@@ -1008,6 +1010,19 @@
     .week-task {
       padding: 12px 0; border-bottom: 1px solid var(--gray-2); font-size: 16px;
     }
+    .week-line {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      min-height: 48px; font: 600 16px/1.3 'Manrope', sans-serif; color: var(--dark);
+      border-bottom: 1px solid var(--gray-2);
+    }
+    .week-line .week-tag { flex-shrink: 0; font-weight: 800; }
+    .week-line.missed { color: var(--red); }
+    .day-lead { padding: 8px 2px 0; }
+    .day-lead .job-es, .day-lead .job-en, .day-lead-sub { color: #fff; }
+    .day-lead-sub { font: 600 16px/1.3 'Manrope', sans-serif; padding: 2px 2px 8px; }
+    .step-block { margin-top: 8px; }
+    .count-line { margin-top: 4px; font-size: 20px; }
+    .primary-action { margin-top: 8px; padding: 8px 12px; }
     .week-task.missed { color: var(--red); }
     .manual-code {
       width: 100%; min-height: 48px; margin-top: 8px; padding: 10px 12px;
@@ -3432,38 +3447,44 @@
             </span>
           </button>`);
         }
-        slotsHtml = `<p class="count-line">${packedCount} de ${p.caseCount} cajas listas</p>
-          <p class="job-en">${packedCount} of ${p.caseCount} boxes done</p>
+        slotsHtml = `<p class="count-line">${packedCount} de ${p.caseCount} cajas</p>
           <button type="button" class="primary-action" data-pack-next
             data-delivery-id="${esc(p.deliveryId)}" data-sku="${esc(d.sku)}"
             data-case-size="${p.caseSize}" data-case-count="${p.caseCount}">
-            <span class="bi-es">Cerré y etiqueté una caja</span>
-            <span class="bi-en">I closed a box and labeled it</span>
+            <span class="bi-es">Caja con cinta y etiqueta</span>
+            <span class="bi-en">Box is taped and labeled</span>
           </button>
-          <button type="button" class="undo-action" data-pack-undo
-            data-delivery-id="${esc(p.deliveryId)}" data-sku="${esc(d.sku)}"
-            data-case-size="${p.caseSize}" data-case-count="${p.caseCount}" ${packedCount ? '' : 'disabled'}>
-            Deshacer la última caja / Undo the last box
-          </button>
-          ${slots.join('')}`;
+          <details class="more-menu"><summary>Ver cajas</summary>
+            ${slots.join('')}
+            <button type="button" class="undo-action" data-pack-undo
+              data-delivery-id="${esc(p.deliveryId)}" data-sku="${esc(d.sku)}"
+              data-case-size="${p.caseSize}" data-case-count="${p.caseCount}" ${packedCount ? '' : 'disabled'}>
+              Deshacer la última caja
+            </button>
+          </details>`;
         allPacked = packedCount >= p.caseCount;
       }
       const liCls = allPacked ? 'all-packed' : '';
       const packBadge = priorityBadgeText(p, appLang);
       const packBadgeHtml = packBadge ? `<span class="priority-badge">${esc(packBadge)}</span>` : '';
       return `<li class="${liCls}">
-        <span class="pack-count">${esc(countLbl)}</span>
-        <span class="pack-cust">${esc(p.customer)}</span>
+        <p class="job-es">${esc(countLbl)} · ${esc(p.customer)}${dateLbl ? ' · ' + esc(dateLbl) : ''}</p>
         ${packBadgeHtml}
-        <span class="pack-date">${esc(dateLbl)}</span>
         ${slotsHtml}
       </li>`;
     }).join('');
     const totalCases = packs.reduce((s, p) => s + (p.caseCount || 0), 0);
+    const packedAll = orderedPacks.length > 0 && orderedPacks.every((p) => {
+      if (!(p.caseSize > 0 && p.caseCount > 0 && p.deliveryId)) return true;
+      const skuPacks = (packedCases[p.deliveryId] || {})[d.sku] || {};
+      return [...Array(p.caseCount).keys()].every((i) => skuPacks[i + 1] && skuPacks[i + 1].packed);
+    });
+    if (packedAll) {
+      return `<p class="job-es"><span class="step-num">3</span> Empacar · listo</p>`;
+    }
     return `<div class="step-block">
-      <div class="step-title"><span class="step-num">3</span><div>${bi('Empacar y etiquetar', 'Pack and label')}</div></div>
-      <p class="job-es">Toca cada caja cuando la cierres y le pongas etiqueta. Escribe el lote ${esc(doughLotForSku(d.sku))} en cada caja.${totalCases ? ` ${totalCases} cajas en total.` : ''}</p>
-      <p class="job-en">Tap each box when you close it and put the label on. Write lot ${esc(doughLotForSku(d.sku))} on each box.${totalCases ? ` ${totalCases} boxes in all.` : ''}</p>
+      <div class="step-title"><span class="step-num">3</span><span class="bi-es">Empacar</span></div>
+      <p class="job-es">Pon la etiqueta con código de barras.</p>
       <ul style="list-style:none;margin:0;padding:0">${items}</ul>
     </div>`;
   }
@@ -3633,56 +3654,54 @@
       : '';
     const names = (orderNames || []).filter(Boolean);
     const dates = (d.deliveryDates || []).map((ds) => `${fmtDay(parseDate(ds))} ${fmtShort(parseDate(ds))}`);
-    const forEs = names.length ? ` para ${names.join(', ')}${dates.length ? ', ' + dates.join(', ') : ''}` : (dates.length ? `, ${dates.join(', ')}` : '');
-    const forEn = names.length ? ` for ${names.join(', ')}${dates.length ? ', ' + dates.join(', ') : ''}` : (dates.length ? `, ${dates.join(', ')}` : '');
+    const who = names[0] || '';
+    const when = dates[0] || '';
+    const tail = [who, when].filter(Boolean).join(' · ');
     const stepN = useTrays ? ts : bs;
     const jobEs = useTrays
-      ? `Hornea ${dispTotal} charolas (${origP} pretzels)${forEs}.`
-      : `Forma ${dispTotal} tandas (${origP} pretzels) de ${skuDisplayName(d.sku)}${forEs}.`;
+      ? `${skuDisplayName(d.sku)} · hornea ${dispTotal} charolas${tail ? ' · ' + tail : ''}`
+      : `${skuDisplayName(d.sku)} · forma ${dispTotal} tandas${tail ? ' · ' + tail : ''}`;
     const jobEn = useTrays
-      ? `Bake ${dispTotal} trays (${origP} pretzels)${forEn}.`
-      : `Shape ${dispTotal} batches (${origP} pretzels) of ${skuDisplayName(d.sku)}${forEn}.`;
+      ? `Bake ${dispTotal} trays${tail ? ' · ' + tail : ''}`
+      : `Shape ${dispTotal} batches${tail ? ' · ' + tail : ''}`;
     const countEs = useTrays
-      ? `${dispMade} de ${dispTotal} charolas listas`
-      : `${dispMade} de ${dispTotal} tandas listas`;
-    const countEn = useTrays
-      ? `${dispMade} of ${dispTotal} trays done`
-      : `${dispMade} of ${dispTotal} batches done`;
-    const doneEs = useTrays ? `Terminé una charola (${stepN} pretzels)` : `Terminé una tanda (${stepN} pretzels)`;
-    const doneEn = useTrays ? `I finished a tray (${stepN} pretzels)` : `I finished a batch (${stepN} pretzels)`;
-    const undoEs = useTrays ? 'Deshacer la última charola' : 'Deshacer la última tanda';
-    const undoEn = useTrays ? 'Undo the last tray' : 'Undo the last batch';
-    const deferredLine = d.deferredTo
-      ? `<p class="defer-note">Aplazado al ${esc(fmtDayLabel(d.deferredTo))}.</p><p class="job-en">Postponed to ${esc(fmtDayLabel(d.deferredTo))}.</p>`
+      ? `${dispMade} de ${dispTotal} charolas`
+      : `${dispMade} de ${dispTotal} tandas`;
+    const doneEs = useTrays ? `Terminé una charola (${stepN})` : `Terminé una tanda (${stepN})`;
+    const doneEn = useTrays ? 'I finished a tray' : 'I finished a batch';
+    const undoEs = 'Deshacer la última';
+    const todayStrCard = toDateStr(new Date());
+    const deferredLine = (d.deferredTo && d.deferredTo > todayStrCard)
+      ? `<p class="defer-note">Aplazado al ${esc(fmtDayLabel(d.deferredTo))}</p>`
       : '';
+    const bakeDone = origP > 0 && madeP >= origP - 0.5;
     const priorityLine = priorityBadgeText(d, 'es');
     const priorityEn = priorityBadgeText(d, 'en');
 
-    return `<div class="wcard status-${d.bucket}" style="--wcard-stripe:${stripe}" data-sku-card="${esc(d.sku)}">
-      <div class="wcard-name">${esc(skuDisplayName(d.sku))}</div>
-      ${priorityLine ? `<p class="job-es">${esc(priorityLine)}</p><p class="job-en">${esc(priorityEn)}</p>` : ''}
-      <p class="job-es">${esc(jobEs)}</p>
-      <p class="job-en">${esc(jobEn)}</p>
-      ${cheeseChip}
-      ${priorChip}
-      ${deferredLine}
-      <div class="step-title"><span class="step-num">1</span><div>${bi(useTrays ? 'Hornear' : 'Formar', useTrays ? 'Bake' : 'Shape')}</div></div>
+    const stepOne = bakeDone
+      ? `<p class="job-es"><span class="step-num">1</span> ${useTrays ? 'Hornear' : 'Formar'} · listo</p>`
+      : `<div class="step-title"><span class="step-num">1</span><span class="bi-es">${useTrays ? 'Hornear' : 'Formar'}</span></div>
       <p class="count-line">${esc(countEs)}</p>
-      <p class="job-en">${esc(countEn)}</p>
       <button type="button" class="primary-action" data-log-step data-key="${esc(stepperKey)}" data-delta="1">
         <span class="bi-es">${esc(doneEs)}</span>
         <span class="bi-en">${esc(doneEn)}</span>
       </button>
-      <button type="button" class="undo-action" data-log-step data-key="${esc(stepperKey)}" data-delta="-1" ${madeP <= 0 ? 'disabled' : ''}>
-        ${esc(undoEs)} / ${esc(undoEn)}
-      </button>
-      ${stepStatus}
-      ${isBFP ? `<div class="step-block"><div class="step-title"><span class="step-num">2</span><div>${bi('Congelar', 'Freeze')}</div></div>
-        <p class="job-es">Cuando termines de hornear, mete las charolas al congelador.</p>
-        <p class="job-en">When you finish baking, put the trays in the freezer.</p></div>` : ''}
+      ${stepStatus}`;
+    return `<div class="wcard status-${d.bucket}" style="--wcard-stripe:${stripe}" data-sku-card="${esc(d.sku)}">
+      ${priorityLine ? `<p class="job-es">${esc(priorityLine)}</p>` : ''}
+      <p class="job-es">${esc(jobEs)}</p>
+      <p class="job-en">${esc(jobEn)}</p>
+      ${cheeseChip}
+      ${deferredLine}
+      ${stepOne}
+      ${isBFP ? (bakeDone
+        ? '<p class="job-es"><span class="step-num">2</span> Congelar · listo</p>'
+        : `<div class="step-block"><div class="step-title"><span class="step-num">2</span><span class="bi-es">Congelar</span></div>
+        <p class="job-es">Mete las charolas al congelador.</p></div>`) : ''}
       ${packListHtml}
       <details class="more-menu">
-        <summary>Más opciones / More options</summary>
+        <summary>Más opciones</summary>
+        <button type="button" class="undo-action" data-log-step data-key="${esc(stepperKey)}" data-delta="-1" ${madeP <= 0 ? 'disabled' : ''}>${esc(undoEs)}</button>
         ${deferRowHtml}
         <p class="job-es">Si el número está mal, escribe cuántos pretzels llevas.</p>
         <p class="job-en">If the count is wrong, type how many pretzels are done.</p>
@@ -3716,7 +3735,7 @@
       none: 'All done',
       during: 'While you work',
       closing: 'Before you leave',
-      hint: 'Tap to mark it done. Your name and the time are saved.',
+      hint: 'Press when you finish. Your name and the time are saved.',
       someone: 'Someone',
     };
   }
@@ -3751,13 +3770,13 @@
       const totalU = Math.ceil(next.origP / ts);
       sub = appLang === 'es'
         ? `${madeU} de ${totalU} bandejas · toca + al terminar una`
-        : `${madeU} of ${totalU} trays · tap + when you finish one`;
+        : `${madeU} of ${totalU} trays · press + when you finish one`;
     } else {
       const madeU = bs ? Math.floor(live / bs) : 0;
       const totalU = Math.ceil(next.totalBatches);
       sub = appLang === 'es'
         ? `${madeU} de ${totalU} tandas · toca + al terminar una`
-        : `${madeU} of ${totalU} batches · tap + when you finish one`;
+        : `${madeU} of ${totalU} batches · press + when you finish one`;
     }
     return `<button type="button" class="next-banner" data-scroll-sku="${esc(next.sku)}">
       <div class="next-kicker">${esc(kicker)}</div>
@@ -3818,19 +3837,19 @@
     };
     const statusEs = { done: 'Hecho', open: 'Hoy, todavía no', missed: 'No se hizo', upcoming: 'Aún no toca' };
     const statusEn = { done: 'Done', open: 'Today, not yet', missed: 'Missed', upcoming: 'Not yet' };
+    const statusShort = { done: 'hecho', open: 'hoy', missed: 'no', upcoming: 'luego' };
     const weekRows = outlook.map((item) => {
-      const who = item.status === 'done' && item.staffName ? ` · ${item.staffName}` : '';
-      return `<div class="week-task ${item.status}">
-        <div class="task-primary">${esc(weekdayName(item.weekday, 'es'))} · ${esc(item.task.es)}${esc(who)}</div>
-        <div class="task-alt">${esc(weekdayName(item.weekday, 'en'))} · ${esc(item.task.en)} · ${statusEn[item.status]}</div>
-        <div class="task-alt">${statusEs[item.status]}</div>
+      const day = weekdayName(item.weekday, 'es').slice(0, 3);
+      return `<div class="week-line ${item.status}">
+        <span>${esc(item.task.es)}</span>
+        <span class="week-tag">${esc(day)} · ${statusShort[item.status]}</span>
       </div>`;
     }).join('');
     const left = openCount === 0 ? 'Nada pendiente' : `${openCount} pendientes`;
     return `<section class="task-card" aria-label="Antes de irte">
       ${bi('Antes de irte', 'Before you leave')}
-      <p class="job-en">${esc(left)}. Toca cuando termines. Se guarda tu nombre y la hora.</p>
-      <p class="job-en">${openCount === 0 ? 'Nothing left.' : `${openCount} left.`} Tap when you finish. Your name and the time are saved.</p>
+      <p class="job-en">${esc(left)}. Márcala cuando termines.</p>
+      <p class="job-en">${openCount === 0 ? 'Nothing left.' : `${openCount} left.`} Press when you finish.</p>
       ${daily.length ? `<div class="task-group">${bi('Hoy (diario)', 'Today (every day)')}${daily.map(row).join('')}</div>` : ''}
       ${weeklyToday.length ? `<div class="task-group">${bi('Esta semana, hazlo hoy', 'This week, do it today')}${weeklyToday.map(row).join('')}</div>` : ''}
       ${weekRows ? `<div class="task-group">${bi('Qué toca esta semana', 'What is due this week')}${weekRows}</div>` : ''}
@@ -3862,12 +3881,9 @@
     });
     const unitEs = type === 'bfp' ? 'charolas' : 'tandas';
     const unitEn = type === 'bfp' ? 'trays' : 'batches';
-    const meterHtml = totalP > 0 ? `
-      <section class="task-card">
-        ${bi('Tu avance de hoy', 'How far you are today')}
-        <p class="job-es">Llevas ${fmtBatches(madeUnits)} de ${fmtBatches(totalUnits)} ${unitEs}.</p>
-        <p class="job-en">You have finished ${fmtBatches(madeUnits)} of ${fmtBatches(totalUnits)} ${unitEn}.</p>
-      </section>` : '';
+    const meterHtml = totalP > 0
+      ? `Llevas ${fmtBatches(madeUnits)} de ${fmtBatches(totalUnits)} ${unitEs}`
+      : '';
 
     const bakeItems = items.filter((d) => !d.shipOnly);
     const allDone = bakeItems.length > 0 && bakeItems.every((d) => d.bucket === 'done');
@@ -3894,17 +3910,14 @@
     const checklist = renderBohChecklist(type, dateStr, productionClear);
     const surface = shouldSurfaceClosing(denverHour(new Date()), productionClear);
     const lot = lotCodeFromDate(dateStr);
-    const lotHtml = type === 'shape' ? `<section class="task-card">
-      ${bi(`Lote de hoy: ${lot}`, `Today's lot: ${lot}`)}
-      <p class="job-es">Este número es el lote de toda la masa de hoy. Cada ingrediente que escanees queda en este lote.</p>
-      <p class="job-en">This number is the lot for all dough made today. Every ingredient you scan is filed under this lot.</p>
-    </section>` : '';
-    const title = type === 'bfp'
-      ? bi('Qué hornear, congelar y empacar', 'What to bake, freeze, and pack')
-      : bi('Qué formar', 'What to shape');
+    const lotHtml = type === 'shape'
+      ? `<p class="day-lead-sub">Lote de hoy: ${lot}</p>`
+      : '';
+    const title = type === 'bfp' ? 'Qué hornear' : 'Qué formar';
     const scan = type === 'shape' ? renderDayScan(dateStr) : '';
     const dips = type === 'shape' ? renderDipsSection(dateStr) : '';
-    const work = `<section class="task-card">${title}</section>` + meterHtml + celebrate + sectionsHtml;
+    const work = `<p class="day-lead-sub">${title}${meterHtml ? ' · ' + meterHtml : ''}</p>`
+      + celebrate + sectionsHtml;
     const flow = surface
       ? checklist + lotHtml + work + scan + dips
       : lotHtml + work + scan + dips + checklist;
@@ -4604,7 +4617,7 @@
             </div>
             ${userRole === 'shape' ? '' : `<div class="wmetric">
               <div class="wmetric-label">${appLang === 'es' ? 'INVENTARIO' : 'ON HAND'}</div>
-              <div class="wmetric-value" data-onhand-edit="${esc(dipSku)}" title="${appLang === 'es' ? 'Toca para corregir' : 'Tap to fix'}" style="cursor:pointer"><strong>${Math.round(onHand)}</strong> <span style="font-size:10px;color:var(--gray-3);font-weight:normal">✎</span></div>
+              <div class="wmetric-value" data-onhand-edit="${esc(dipSku)}" title="${appLang === 'es' ? 'Toca para corregir' : 'Press to correct'}" style="cursor:pointer"><strong>${Math.round(onHand)}</strong> <span style="font-size:10px;color:var(--gray-3);font-weight:normal">✎</span></div>
             </div>`}
           </div>
           ${userRole === 'shape' ? `<p class="count-line">${Math.round(todayMadeUnits)} de ${targetUnits}</p>
@@ -4655,7 +4668,7 @@
           ${userRole === 'shape' ? `<p class="job-es">No hagas queso hoy. Ya hay suficiente.</p><p class="job-en">Don't make cheese dip today. There is already enough.</p>` : `<div class="wcard-metrics" style="margin-top:8px">
             <div class="wmetric">
               <div class="wmetric-label">${appLang === 'es' ? 'INVENTARIO' : 'ON HAND'}</div>
-              <div class="wmetric-value" data-onhand-edit="${esc(dipSku)}" title="${appLang === 'es' ? 'Toca para corregir' : 'Tap to fix'}" style="cursor:pointer"><strong>${Math.round(onHand)}</strong> <span style="font-size:10px;color:var(--gray-3);font-weight:normal">✎</span></div>
+              <div class="wmetric-value" data-onhand-edit="${esc(dipSku)}" title="${appLang === 'es' ? 'Toca para corregir' : 'Press to correct'}" style="cursor:pointer"><strong>${Math.round(onHand)}</strong> <span style="font-size:10px;color:var(--gray-3);font-weight:normal">✎</span></div>
             </div>
             ${walkInMetrics}
           </div>`}
@@ -4950,7 +4963,7 @@
             ${appLang === 'es' ? 'Guardar transferencia' : 'Save transfer'}
           </button>
           <div style="font:400 11px 'Manrope',sans-serif;color:var(--gray-3);text-align:center">
-            ${appLang === 'es' ? 'Toca guardar una o dos veces al día después de surtir el estante.' : 'Tap save once or twice a day after you stock the rack.'}
+            ${appLang === 'es' ? 'Toca guardar una o dos veces al día después de surtir el estante.' : 'Press save once or twice a day after you stock the rack.'}
           </div>
         </div>
       </div>`;
@@ -5177,7 +5190,7 @@
     if (perDay.length === 0 && newOverdue.length === 0) {
       rowsHtml = `<div class="schedule-diff-toast-row"><span class="day"></span><span class="same">${appLang === 'es' ? 'Todos los días iguales.' : 'All days unchanged.'}</span></div>`;
     }
-    const dismiss = appLang === 'es' ? 'Toca para cerrar' : 'Tap to dismiss';
+    const dismiss = appLang === 'es' ? 'Toca para cerrar' : 'Press to close';
     toast.innerHTML = `
       <div class="schedule-diff-toast-title">${titleText}</div>
       ${rowsHtml}
@@ -5356,7 +5369,7 @@
     const title = appLang === 'es'
       ? `✓ Guardado · ${sheetsTotal} ${sheetWord}`
       : `✓ Saved · ${sheetsTotal} ${sheetWord}`;
-    const dismiss = appLang === 'es' ? 'Toca para cerrar' : 'Tap to dismiss';
+    const dismiss = appLang === 'es' ? 'Toca para cerrar' : 'Press to close';
     toast.innerHTML = `
       <div class="schedule-diff-toast-title">${title}</div>
       <div class="schedule-diff-toast-dismiss">${dismiss}</div>`;
@@ -6922,7 +6935,7 @@
         <span class="${cls}">${sign} ${word}</span>
       </div>`;
     });
-    const dismiss = appLang === 'es' ? 'Toca para cerrar' : 'Tap to dismiss';
+    const dismiss = appLang === 'es' ? 'Toca para cerrar' : 'Press to close';
     toast.innerHTML = `
       <div class="schedule-diff-toast-title">${titleText}</div>
       ${rowsHtml}
