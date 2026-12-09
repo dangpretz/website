@@ -11,7 +11,7 @@ import {
   isStaffHubPage,
   redirectToHub,
   STAFF_TOKEN_HEADER,
-} from './staff-access.js?v=2026-12-09-staff-auth';
+} from './staff-access.js?v=2026-12-09-pin-length';
 /* eslint-enable import/no-unresolved */
 
 const SHEET_LOGGER = 'https://dpc-log.drew-f39.workers.dev';

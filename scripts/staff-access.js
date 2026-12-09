@@ -12,7 +12,7 @@ export const STAFF_TOKEN_HEADER = 'X-Staff-Token';
 export const SHEET_LOGGER_ORIGIN = 'https://dpc-log.drew-f39.workers.dev';
 
 const CODE_MIN = 4;
-const CODE_MAX = 8;
+const CODE_MAX = 6;
 
 const PRODUCTION_ROLE_KEYS = {
   shape: 'production:shape',
@@ -24,6 +24,7 @@ const PRODUCTION_ROLE_KEYS = {
 
 const COPY = {
   en: {
+    hint: 'Enter your 4–6 digit code',
     incomplete: 'Enter your full code.',
     incorrect: 'Incorrect code.',
     locked: (wait) => (wait
@@ -35,6 +36,7 @@ const COPY = {
     signInAgain: 'Sign in again.',
   },
   es: {
+    hint: 'Ingresa tu código de 4 a 6 dígitos',
     incomplete: 'Ingresa el código completo.',
     incorrect: 'Código incorrecto.',
     locked: (wait) => (wait
@@ -435,10 +437,29 @@ export function bindStaffKeypad(gate, {
 } = {}) {
   let entered = '';
   let busy = false;
-  const dots = [...gate.querySelectorAll('.pin-dot')];
+  const dotRow = gate.querySelector('.pin-dots');
   const errorEl = gate.querySelector('.pin-error');
-  const updateDots = () => dots.forEach((d, i) => d.classList.toggle('filled', i < entered.length));
+  const goBtn = gate.querySelector('[data-key="ok"]');
+  const subEl = gate.querySelector('.pin-gate-sub');
+  if (subEl) subEl.textContent = copy(lang).hint;
   const setError = (message) => { if (errorEl) errorEl.textContent = message || ''; };
+
+  // Four dots until the entry is longer, then one more per extra digit, never past the max.
+  const updateDots = () => {
+    const visible = Math.max(minDigits, Math.min(entered.length, maxDigits));
+    if (dotRow) {
+      while (dotRow.children.length < visible) {
+        const dot = document.createElement('span');
+        dot.className = 'pin-dot';
+        dotRow.appendChild(dot);
+      }
+      while (dotRow.children.length > visible) dotRow.removeChild(dotRow.lastElementChild);
+      [...dotRow.children].forEach((dot, i) => {
+        dot.classList.toggle('filled', i < entered.length);
+      });
+    }
+    if (goBtn) goBtn.disabled = busy || entered.length < minDigits;
+  };
 
   const shake = () => {
     gate.classList.add('pin-shake');
@@ -457,6 +478,7 @@ export function bindStaffKeypad(gate, {
     }
     const attempt = entered;
     busy = true;
+    updateDots();
     Promise.resolve(onSubmit(attempt)).then((ok) => {
       busy = false;
       if (ok === false) shake();
@@ -466,18 +488,30 @@ export function bindStaffKeypad(gate, {
     });
   };
 
+  const pushDigit = (digit) => {
+    if (entered.length >= maxDigits) return;
+    entered += digit;
+    setError('');
+    updateDots();
+    if (entered.length === maxDigits) submit();
+  };
+
   const keypad = gate.querySelector('.pin-keypad');
   if (keypad) {
     keypad.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-key]');
       if (!btn || busy) return;
       const { key } = btn.dataset;
-      setError('');
       if (key === 'ok') submit();
-      else if (key === 'clr') entered = '';
-      else if (key === 'del') entered = entered.slice(0, -1);
-      else if (entered.length < maxDigits) entered += key;
-      updateDots();
+      else if (key === 'clr') {
+        entered = '';
+        setError('');
+        updateDots();
+      } else if (key === 'del') {
+        entered = entered.slice(0, -1);
+        setError('');
+        updateDots();
+      } else pushDigit(key);
     });
   }
 
@@ -487,10 +521,8 @@ export function bindStaffKeypad(gate, {
       submit();
       return;
     }
-    if (/^[0-9]$/.test(e.key) && entered.length < maxDigits) {
-      entered += e.key;
-      setError('');
-      updateDots();
+    if (/^[0-9]$/.test(e.key)) {
+      pushDigit(e.key);
     } else if (e.key === 'Backspace') {
       entered = entered.slice(0, -1);
       updateDots();

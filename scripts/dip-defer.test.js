@@ -5,7 +5,7 @@ import {
   CHEESE_KEY, dipDeferTo, resolveProductionLogs, scheduleDip,
 } from './inventory.js';
 // eslint-disable-next-line import/no-unresolved
-import { appendLog } from './sheet-logger.js?v=2026-12-09-staff-auth';
+import { appendLog } from './sheet-logger.js?v=2026-12-09-pin-length';
 
 const emptyReport = { effective: { coldFerment: {}, frozen: {}, onHand: {} } };
 

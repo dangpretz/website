@@ -1,6 +1,6 @@
 import { toClassName } from '../../scripts/aem.js';
 // eslint-disable-next-line import/no-unresolved -- ?v= busts the cached logger module
-import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
+import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-pin-length';
 
 export default function decorate(block) {
   const heading = block.querySelector('h1, h2, h3');
