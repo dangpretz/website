@@ -4,7 +4,8 @@ import { describe, it } from 'node:test';
 import {
   CHEESE_KEY, dipDeferTo, resolveProductionLogs, scheduleDip,
 } from './inventory.js';
-import { appendLog } from './sheet-logger.js';
+// eslint-disable-next-line import/no-unresolved
+import { appendLog } from './sheet-logger.js?v=2026-12-09-staff-auth';
 
 const emptyReport = { effective: { coldFerment: {}, frozen: {}, onHand: {} } };
 

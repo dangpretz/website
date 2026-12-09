@@ -171,9 +171,9 @@
   </div>
 
   <script type="module">
-    import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+    import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
     import { readCachedLog, writeCachedLog, startLoadWatch } from '../../scripts/log-cache.js?v=2026-11-23-staff';
-    import { requireAccess, canEdit } from '../../scripts/staff-access.js';
+    import { requireAccess, canEdit } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
     import { SKU_NAMES_ES, denverCalendarDate } from '../../scripts/inventory.js?v=2026-11-23-denver-date';
     import { resolveDeltaItems, collectDeltaCounts, collectDeltaPars } from '../../scripts/delta-center.js?v=2026-11-23-staff';
 
@@ -314,7 +314,7 @@
       const t = document.createElement('div'); t.className = `toast ${kind}`; t.textContent = msg; document.body.appendChild(t);
       setTimeout(() => { t.classList.add('fade'); setTimeout(() => t.remove(), 400); }, 2200);
     }
-    const who = () => session?.name || session?.code || '';
+    const who = () => session?.name || session?.staffRef || '';
     // Shop calendar day (America/Denver), not the device clock and not UTC.
     // Counts, resupply rows, and the list header all stamp this same day.
     const today = () => denverCalendarDate();

@@ -1,5 +1,5 @@
 // eslint-disable-next-line import/no-unresolved -- ?v= busts the cached logger module
-import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
 import { getVoter } from '../../scripts/scripts.js';
 
 export default async function decorate(widget) {

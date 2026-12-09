@@ -111,6 +111,7 @@
       touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; }
     .pin-keypad button:hover { background: #3a3a3a; border-color: #C41E1E; }
     .pin-keypad button.pin-key-sub { font: 700 12px 'Manrope', sans-serif; color: #999; }
+    .pin-keypad button.pin-key-go { grid-column: 1 / -1; width: 100%; height: 48px; border-radius: 24px; }
     .pin-gate.pin-shake .pin-dots { animation: pin-shake 0.35s; }
     @keyframes pin-shake {
       0%, 100% { transform: translateX(0); }
@@ -126,15 +127,15 @@
 </head>
 <body>
 
-  <!-- PIN gate — the ONLY keypad left in the codebase. Every other tool page
-       redirects here instead of showing its own. Visible by default in CSS;
-       the inline script below hides it instantly (no flash) if this tab
-       already unlocked earlier in the session. -->
+  <!-- PIN gate. The typed code is sent to the server check; nothing on this
+       page compares it to a list. Visible by default; the inline script hides
+       it when this tab already has an unexpired staff session. -->
   <div class="pin-gate" id="pin-gate">
     <div class="pin-gate-logo">🥨</div>
     <div class="pin-gate-title">Dangerous Pretzel Co.</div>
-    <div class="pin-gate-sub">Enter your 4-digit code</div>
+    <div class="pin-gate-sub">Enter your code, then press OK</div>
     <div class="pin-dots" id="pin-dots">
+      <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
       <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
     </div>
     <div class="pin-error" id="pin-error"></div>
@@ -143,11 +144,16 @@
       <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
       <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
       <button type="button" class="pin-key-sub" data-key="clr">CLR</button><button type="button" data-key="0">0</button><button type="button" class="pin-key-sub" data-key="del">⌫</button>
+      <button type="button" class="pin-key-sub pin-key-go" data-key="ok">OK</button>
     </div>
   </div>
   <script>
     try {
-      if (sessionStorage.getItem('dpc-unlock')) {
+      const raw = sessionStorage.getItem('dpc-unlock');
+      const session = raw ? JSON.parse(raw) : null;
+      const exp = session && session.expiresAt ? Date.parse(session.expiresAt) : NaN;
+      const fresh = !session || !session.expiresAt || !Number.isFinite(exp) || exp > Date.now();
+      if (session && session.token && session.staffRef && fresh) {
         document.getElementById('pin-gate').classList.add('pin-gate-hidden');
       }
     } catch (_) {}
@@ -204,64 +210,31 @@
   </div>
 
   <script type="module">
-    import { fetchLog, appendLog } from '../scripts/sheet-logger.js?v=dpclog';
+    import { fetchLog, appendLog } from '../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
     import {
       STAFF_LOG_PATH, LINK_CATALOG, resolveStaffDirectory,
-      getSessionUnlock, setSessionUnlock, clearSessionUnlock,
+      getSessionUnlock, clearSessionUnlock,
+      loginWithStaffCode, refreshStaffSession, bindStaffKeypad,
       ACCESS_EDIT, ACCESS_VIEW,
-    } from '../scripts/staff-access.js';
+    } from '../scripts/staff-access.js?v=2026-12-09-staff-auth';
 
     // ─────────────────────────────────────────────────────────────
-    // PIN GATE
+    // PIN GATE — server check only. A short entry is not submitted.
     // ─────────────────────────────────────────────────────────────
-    // Accepts any code the resolved directory already knows about — the
-    // bootstrap manager, the legacy defaults, and anything a manager has
-    // added via the panel below. The keypad itself is interactive right
-    // away (no waiting on the directory fetch to attach listeners); only
-    // the final 4-digit check awaits `knownCodesPromise`, so a freshly
-    // added code works immediately without stalling the keypad on load.
-    function waitForPinEntry(knownCodesPromise) {
+    function bindUnlock(onSession) {
       const gate = document.getElementById('pin-gate');
-      return new Promise((resolve) => {
-        let entered = '';
-        const dots = [...gate.querySelectorAll('.pin-dot')];
-        const errorEl = document.getElementById('pin-error');
-        const updateDots = () => dots.forEach((d, i) => d.classList.toggle('filled', i < entered.length));
-        const tryUnlock = () => {
-          const attempt = entered;
-          knownCodesPromise.then((knownCodes) => {
-            if (attempt !== entered) return; // cleared/edited while the directory was loading
-            if (knownCodes.includes(attempt)) {
-              gate.classList.add('pin-gate-hidden');
-              resolve(attempt);
-              return;
-            }
-            errorEl.textContent = 'Incorrect code';
-            gate.classList.add('pin-shake');
-            setTimeout(() => { gate.classList.remove('pin-shake'); entered = ''; updateDots(); }, 350);
-          });
-        };
-        document.getElementById('pin-keypad').addEventListener('click', (e) => {
-          const btn = e.target.closest('button[data-key]');
-          if (!btn) return;
-          const key = btn.dataset.key;
-          errorEl.textContent = '';
-          if (key === 'clr') entered = '';
-          else if (key === 'del') entered = entered.slice(0, -1);
-          else if (entered.length < 4) entered += key;
-          updateDots();
-          if (entered.length === 4) setTimeout(tryUnlock, 100);
-        });
-        document.addEventListener('keydown', (e) => {
-          if (gate.classList.contains('pin-gate-hidden')) return;
-          if (/^[0-9]$/.test(e.key) && entered.length < 4) {
-            entered += e.key; errorEl.textContent = ''; updateDots();
-            if (entered.length === 4) setTimeout(tryUnlock, 100);
-          } else if (e.key === 'Backspace') {
-            entered = entered.slice(0, -1); updateDots();
+      bindStaffKeypad(gate, {
+        onSubmit: async (attempt) => {
+          try {
+            const session = await loginWithStaffCode(attempt);
+            gate.classList.add('pin-gate-hidden');
+            onSession(session);
+            return true;
+          } catch (err) {
+            document.getElementById('pin-error').textContent = err.message || "Can't reach sign-in. Try again.";
+            return false;
           }
-        });
-        updateDots();
+        },
       });
     }
 
@@ -270,7 +243,6 @@
     // ─────────────────────────────────────────────────────────────
     let directoryLogs = [];
     let directory = {};
-    let currentCode = '';
     let currentSession = null;
 
     async function loadDirectory() {
@@ -295,8 +267,11 @@
       setTimeout(() => { t.classList.add('fade'); setTimeout(() => t.remove(), 400); }, 3500);
     }
 
-    async function saveStaff({ code, name, isManager, links }, btn) {
-      if (!/^[0-9]{4}$/.test(code)) { showToast('Code must be 4 digits', 'error'); return; }
+    async function saveStaff({ code, name, isManager, links, isNew }, btn) {
+      // A brand-new person is the one case a manager still types a code.
+      // Edits and deletes send the staff ref already on the row.
+      if (isNew && !/^[0-9]{4}$/.test(code)) { showToast('New code must be 4 digits', 'error'); return; }
+      if (!code) { showToast('Missing staff record', 'error'); return; }
       if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
       try {
         await appendLog(STAFF_LOG_PATH, {
@@ -305,7 +280,7 @@
           name: name || '',
           isManager: !!isManager,
           links: links.join(','),
-          updatedBy: currentCode,
+          updatedBy: currentSession.staffRef,
           timeStamp: new Date().toISOString(),
         });
         showToast('Saved', 'success');
@@ -352,18 +327,12 @@
         await appendLog(STAFF_LOG_PATH, {
           action: 'delete_staff',
           code,
-          updatedBy: currentCode,
+          updatedBy: currentSession.staffRef,
           timeStamp: new Date().toISOString(),
         });
         await loadDirectory();
-        // The bootstrap manager code can't be fully removed — it always
-        // falls back to the built-in manager (see resolveStaffDirectory),
-        // so it'll still be sitting right there afterward, reset. Say so
-        // explicitly instead of a generic "Removed" that reads as "did
-        // nothing" when the card obviously didn't vanish. Every other code
-        // (legacy shared or manually added) genuinely disappears.
         if (directory[code]) {
-          showToast(`${label} can't be fully removed — reset to default access instead`, 'success');
+          showToast(`${label} is still on the list`, 'error');
         } else {
           showToast(`Removed ${label}`, 'success');
         }
@@ -501,7 +470,7 @@
       const name = document.getElementById('new-name').value.trim();
       const isManager = document.getElementById('new-is-manager').checked;
       const links = collectLinksFromGrid(document.getElementById('new-links-grid'));
-      saveStaff({ code, name, isManager, links }, btn).then(() => {
+      saveStaff({ code, name, isManager, links, isNew: true }, btn).then(() => {
         document.getElementById('new-code').value = '';
         document.getElementById('new-name').value = '';
         document.getElementById('new-is-manager').checked = false;
@@ -532,7 +501,7 @@
       const greeting = document.getElementById('nav-greeting');
       const logout = document.getElementById('nav-logout');
       greeting.hidden = false;
-      greeting.textContent = currentSession.name ? `Hi, ${currentSession.name}` : `Code ${currentCode}`;
+      greeting.textContent = currentSession.name ? `Hi, ${currentSession.name}` : 'Signed in';
       logout.hidden = false;
       document.getElementById('hero-sub').textContent = currentSession.name
         ? `Welcome back, ${currentSession.name}.`
@@ -558,32 +527,32 @@
     // ─────────────────────────────────────────────────────────────
     (async () => {
       document.getElementById('link-status').hidden = false;
+      const gate = document.getElementById('pin-gate');
+      const unlockPromise = new Promise((resolve) => {
+        bindUnlock(resolve);
+      });
 
-      // Kick the directory fetch off immediately, but don't block the
-      // keypad on it — the keypad is clickable right away, and only the
-      // final 4-digit check awaits this promise (see waitForPinEntry).
-      const directoryPromise = loadDirectory().then(() => Object.keys(directory));
-
-      // If this tab already unlocked earlier, skip the keypad entirely — the
-      // sync inline script above already hid the gate visually; this just
-      // needs to avoid awaiting a click that will never come.
       const existing = getSessionUnlock();
-      if (existing && existing.code) {
-        document.getElementById('pin-gate').classList.add('pin-gate-hidden');
-        currentCode = existing.code;
-        await directoryPromise;
+      if (existing) {
+        gate.classList.add('pin-gate-hidden');
+        try {
+          currentSession = await refreshStaffSession();
+        } catch (err) {
+          if (err.kind === 'unreachable') {
+            currentSession = existing;
+          } else {
+            clearSessionUnlock();
+            gate.classList.remove('pin-gate-hidden');
+            document.getElementById('pin-error').textContent = err.message || 'Sign in again.';
+            currentSession = await unlockPromise;
+          }
+        }
       } else {
-        currentCode = await waitForPinEntry(directoryPromise);
+        currentSession = await unlockPromise;
       }
 
-      const entry = directory[currentCode] || { name: '', isManager: false, links: [], levels: {} };
-      currentSession = {
-        code: currentCode, name: entry.name, isManager: entry.isManager,
-        links: entry.links, levels: entry.levels || {}, ts: Date.now(),
-      };
-      setSessionUnlock(currentSession);
-
       document.getElementById('link-status').hidden = true;
+      await loadDirectory();
 
       // Only follow ?return= when it's a same-origin path (starts with exactly
       // one "/", no embedded scheme) — otherwise a crafted hub link could

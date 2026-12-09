@@ -440,7 +440,8 @@
   </div>
 
   <script type="module">
-    import { appendLog, fetchLog } from '../../scripts/sheet-logger.js?v=dpclog';
+    import { appendLog, fetchLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
+    import { requireAccess } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
     import { INGREDIENT_CATALOG, resolveIngredients } from '../../scripts/ingredient-catalog.js?v=2026-11-23-no-bourbon';
 
     // ── Product catalog — shared ingredient list (scripts/ingredient-catalog.js).
@@ -452,9 +453,9 @@
     const TEMP_THRESHOLD = 42;
     const LOG_PATH = '/dangpretz/receiving';
 
-    fetchLog(LOG_PATH)
+    requireAccess('receiving').then(() => fetchLog(LOG_PATH))
       .then((logs) => { catalog = resolveIngredients(logs, { includeArchived: true }); })
-      .catch(() => { /* keep the static catalog */ });
+      .catch(() => { /* keep the static catalog, or the sign-in gate already took over */ });
 
     // ── State ────────────────────────────────────────────────────
     let sessionId = generateId();

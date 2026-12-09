@@ -1139,7 +1139,7 @@
   </div>
 
   <script type="module">
-    import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+    import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
     import { readCachedLog, writeCachedLog, startLoadWatch } from '../../scripts/log-cache.js?v=2026-11-23-staff';
     import {
       makeSkuMeta,
@@ -1161,7 +1161,7 @@
       closedDayBadge,
       isClosedDay,
     } from '../../scripts/inventory.js?v=2026-12-07-next-open-day';
-    import { requireAccess, canEdit } from '../../scripts/staff-access.js';
+    import { requireAccess, canEdit } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
 
     // Set once at boot from the resolved session (see the boot IIFE below).
     // Everything that renders or triggers a write checks this — false means

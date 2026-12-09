@@ -122,32 +122,6 @@
 </head>
 <body>
 
-  <!-- PIN gate — same employee codes as the production app. Visible by
-       default in CSS; the inline script below hides it instantly (no flash)
-       if this device already unlocked earlier in the browser session. -->
-  <div class="pin-gate" id="pin-gate">
-    <div class="pin-gate-logo">🥨</div>
-    <div class="pin-gate-title">Dangerous Pretzel Co.</div>
-    <div class="pin-gate-sub">Enter your 4-digit code</div>
-    <div class="pin-dots" id="pin-dots">
-      <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
-    </div>
-    <div class="pin-error" id="pin-error"></div>
-    <div class="pin-keypad" id="pin-keypad">
-      <button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
-      <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
-      <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
-      <button type="button" class="pin-key-sub" data-key="clr">CLR</button><button type="button" data-key="0">0</button><button type="button" class="pin-key-sub" data-key="del">⌫</button>
-    </div>
-  </div>
-  <script>
-    try {
-      if (sessionStorage.getItem('prod-pin-unlocked') === '1') {
-        document.getElementById('pin-gate').classList.add('pin-gate-hidden');
-      }
-    } catch (_) {}
-  </script>
-
   <nav class="site-nav">
     <div class="nav-wrap">
       <a href="../v2/index.html"><img src="https://www.dangerouspretzel.com/images/logos/svg-logo.svg" alt="Dangerous Pretzel Co." class="nav-logo"></a>
@@ -200,60 +174,10 @@
   </div>
 
   <script type="module">
-    import { appendLog, fetchLog } from '../../scripts/sheet-logger.js?v=dpclog';
+    import { appendLog, fetchLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
+    import { requireAccess } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
 
     const LOG_PATH = '/dangpretz/shape-ingredients';
-
-    // ─────────────────────────────────────────────────────────────
-    // PIN GATE — same employee codes and pattern as the production app.
-    // ─────────────────────────────────────────────────────────────
-    const PIN_CODES       = ['0068', '0571', '8468', '6124', '9281', '9646', '6362', '4614', '9709', '1377'];
-    const PIN_SESSION_KEY = 'prod-pin-unlocked';
-
-    function waitForPinUnlock() {
-      const gate = document.getElementById('pin-gate');
-      let already = false;
-      try { already = sessionStorage.getItem(PIN_SESSION_KEY) === '1'; } catch (_) {}
-      if (already) { gate.classList.add('pin-gate-hidden'); return Promise.resolve(); }
-      return new Promise((resolve) => {
-        let entered = '';
-        const dots    = [...gate.querySelectorAll('.pin-dot')];
-        const errorEl = document.getElementById('pin-error');
-        const updateDots = () => dots.forEach((d, i) => d.classList.toggle('filled', i < entered.length));
-        const tryUnlock = () => {
-          if (PIN_CODES.includes(entered)) {
-            try { sessionStorage.setItem(PIN_SESSION_KEY, '1'); } catch (_) {}
-            gate.classList.add('pin-gate-hidden');
-            resolve();
-            return;
-          }
-          errorEl.textContent = 'Incorrect code';
-          gate.classList.add('pin-shake');
-          setTimeout(() => { gate.classList.remove('pin-shake'); entered = ''; updateDots(); }, 350);
-        };
-        document.getElementById('pin-keypad').addEventListener('click', (e) => {
-          const btn = e.target.closest('button[data-key]');
-          if (!btn) return;
-          const key = btn.dataset.key;
-          errorEl.textContent = '';
-          if (key === 'clr') entered = '';
-          else if (key === 'del') entered = entered.slice(0, -1);
-          else if (entered.length < 4) entered += key;
-          updateDots();
-          if (entered.length === 4) setTimeout(tryUnlock, 100);
-        });
-        document.addEventListener('keydown', (e) => {
-          if (gate.classList.contains('pin-gate-hidden')) return;
-          if (/^[0-9]$/.test(e.key) && entered.length < 4) {
-            entered += e.key; errorEl.textContent = ''; updateDots();
-            if (entered.length === 4) setTimeout(tryUnlock, 100);
-          } else if (e.key === 'Backspace') {
-            entered = entered.slice(0, -1); updateDots();
-          }
-        });
-        updateDots();
-      });
-    }
 
     // ════════════════════════════════════════════════════════════
     // DATA
@@ -398,7 +322,7 @@
 
     // Boot
     (async () => {
-      await waitForPinUnlock();
+      await requireAccess('shape-ingredients');
       await loadLog();
     })();
   </script>
