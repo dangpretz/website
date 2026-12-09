@@ -16,6 +16,7 @@ const CODE_MAX = 6;
 
 const PRODUCTION_ROLE_KEYS = {
   shape: 'production:shape',
+  dough: 'production:shape',
   bfp: 'production:bfp',
   dips: 'production:dips',
   stock: 'production:stock',

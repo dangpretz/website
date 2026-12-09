@@ -662,24 +662,24 @@
     .worker-header-spacer { flex: 1; }
     .worker-lang-pill {
       background: rgba(255,255,255,0.08); border: none; color: #ccc;
-      font: 700 12px 'Manrope', sans-serif; letter-spacing: 0.5px;
-      padding: 6px 10px; border-radius: 16px; cursor: pointer;
+      font: 700 14px 'Manrope', sans-serif; letter-spacing: 0.5px;
+      min-height: 44px; padding: 8px 12px; border-radius: 22px; cursor: pointer;
     }
     .worker-lang-pill .active-lang { color: var(--white); font-weight: 800; }
     .worker-refresh-btn {
-      width: 36px; height: 36px; padding: 0;
+      width: 44px; height: 44px; padding: 0;
       background: rgba(255,255,255,0.08); border: none;
-      color: var(--white); font-size: 16px; cursor: pointer;
-      border-radius: 18px;
+      color: var(--white); font-size: 18px; cursor: pointer;
+      border-radius: 22px;
     }
     .worker-refresh-btn:active { background: rgba(255,255,255,0.16); }
 
     /* Date nav row */
     .worker-nav-arrow {
-      width: 36px; height: 36px; padding: 0;
+      width: 44px; height: 44px; padding: 0;
       background: none; border: none; color: var(--white);
-      font-size: 24px; font-weight: 700; cursor: pointer;
-      border-radius: 18px; flex-shrink: 0;
+      font-size: 28px; font-weight: 700; cursor: pointer;
+      border-radius: 22px; flex-shrink: 0;
       -webkit-tap-highlight-color: transparent;
     }
     .worker-nav-arrow:active { background: rgba(255,255,255,0.10); }
@@ -695,9 +695,8 @@
     .worker-date-sub   { font: 400 11px 'Manrope', sans-serif; color: #aaa; }
     .worker-week-btn {
       background: rgba(255,255,255,0.08); border: none; color: #ccc;
-      font: 700 12px 'Manrope', sans-serif; letter-spacing: 0.4px;
-      padding: 6px 12px; border-radius: 16px; cursor: pointer; flex-shrink: 0;
-      text-transform: uppercase;
+      font: 700 13px 'Manrope', sans-serif; letter-spacing: 0.2px;
+      min-height: 44px; padding: 8px 12px; border-radius: 22px; cursor: pointer; flex-shrink: 0;
     }
     .worker-week-btn.active { background: var(--amber); color: var(--dark); }
 
@@ -714,7 +713,7 @@
 
     /* Status section headers above grouped cards */
     .status-section-label {
-      font: 700 11px 'Manrope', sans-serif; color: var(--gray-3);
+      font: 700 13px 'Manrope', sans-serif; color: var(--gray-3);
       text-transform: uppercase; letter-spacing: 0.7px;
       padding: 16px 4px 8px;
     }
@@ -773,8 +772,8 @@
       margin-top: 10px;
     }
     .wdefer-btn, .wundo-defer-btn {
-      font: 700 12px 'Manrope', sans-serif;
-      padding: 8px 12px; border-radius: 10px;
+      font: 700 14px 'Manrope', sans-serif;
+      min-height: 44px; padding: 10px 14px; border-radius: 10px;
       border: 1.5px solid var(--gray-2); background: var(--white);
       color: var(--dark); cursor: pointer;
       -webkit-tap-highlight-color: transparent;
@@ -838,10 +837,10 @@
       margin-top: 12px;
     }
     .wstep-btn {
-      width: 52px; height: 52px; flex-shrink: 0;
-      border: 1.5px solid var(--gray-2); border-radius: 12px;
+      width: 64px; height: 64px; flex-shrink: 0;
+      border: 1.5px solid var(--gray-2); border-radius: 14px;
       background: var(--white); color: var(--dark);
-      font: 700 26px 'Manrope', sans-serif; cursor: pointer;
+      font: 700 32px 'Manrope', sans-serif; cursor: pointer;
       -webkit-tap-highlight-color: transparent;
     }
     .wstep-btn:active { background: var(--gray-1); }
@@ -861,18 +860,94 @@
     .wstep-status.error  { color: var(--red); }
 
     .whelper {
-      font: 400 11px 'Manrope', sans-serif; color: var(--gray-4);
+      font: 500 14px 'Manrope', sans-serif; color: var(--gray-4);
       text-align: center; margin-top: 8px;
     }
     .wdetails-toggle {
-      display: inline-block; font: 600 11px 'Manrope', sans-serif;
-      color: var(--gray-4); margin-top: 6px; cursor: pointer;
-      background: none; border: none; padding: 4px 0;
+      display: inline-flex; align-items: center; min-height: 44px;
+      font: 600 14px 'Manrope', sans-serif;
+      color: var(--gray-4); margin-top: 4px; cursor: pointer;
+      background: none; border: none; padding: 8px 0;
     }
     .wdetails-panel {
-      font: 400 11px 'Manrope', sans-serif; color: var(--gray-4);
+      font: 400 14px 'Manrope', sans-serif; color: var(--gray-4);
       margin-top: 4px; line-height: 1.5;
-      padding: 6px 8px; background: rgba(0,0,0,0.03); border-radius: 6px;
+      padding: 8px 10px; background: rgba(0,0,0,0.03); border-radius: 6px;
+    }
+
+    .next-banner {
+      display: block; width: 100%; text-align: left;
+      background: var(--white); border: none; border-left: 6px solid var(--red);
+      border-radius: 12px; padding: 12px 14px; margin: 12px 0 4px;
+      cursor: pointer; -webkit-tap-highlight-color: transparent;
+    }
+    .next-kicker {
+      font: 800 12px 'Manrope', sans-serif; letter-spacing: 0.6px;
+      text-transform: uppercase; color: var(--red);
+    }
+    .next-name { font: 800 22px 'Manrope', sans-serif; color: var(--dark); margin-top: 2px; }
+    .next-sub { font: 600 14px 'Manrope', sans-serif; color: var(--gray-4); margin-top: 2px; }
+
+    .label-now {
+      background: #fff3cd; color: #6a5200; border-radius: 12px;
+      padding: 12px 14px; margin: 10px 0;
+    }
+    .label-now strong { display: block; font: 800 16px 'Manrope', sans-serif; }
+    .label-now span { display: block; font: 600 14px 'Manrope', sans-serif; margin-top: 4px; }
+
+    .wprogress { text-align: center; margin-top: 8px; }
+    .wprogress-count { font: 800 28px 'Manrope', sans-serif; color: var(--dark); line-height: 1.1; }
+    .wprogress-count .of { color: var(--gray-3); font-weight: 700; }
+    .wprogress-unit {
+      font: 700 12px 'Manrope', sans-serif; letter-spacing: 0.6px;
+      color: var(--gray-4); margin-top: 2px;
+    }
+    .wpretzel-row {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      margin-top: 8px; font: 600 14px 'Manrope', sans-serif; color: var(--gray-4);
+    }
+    .wpretzel-row .of { font-weight: 700; }
+
+    .task-card {
+      background: var(--white); border-radius: 14px; padding: 12px 12px 6px;
+      margin: 12px 0;
+    }
+    .task-card.surface-closing { box-shadow: 0 0 0 2px #f0ad4e; }
+    .task-card-title {
+      font: 800 16px 'Manrope', sans-serif; color: var(--dark);
+    }
+    .task-card-sub {
+      font: 500 13px 'Manrope', sans-serif; color: var(--gray-4); margin: 2px 0 8px;
+    }
+    .task-group-label {
+      font: 800 13px 'Manrope', sans-serif; color: #9a5b00;
+      padding: 8px 2px 4px;
+    }
+    .task-group.leave-now {
+      background: #fff8e8; border-radius: 10px; padding: 4px 8px 8px; margin-bottom: 8px;
+    }
+    .task-row {
+      display: flex; align-items: flex-start; gap: 10px; width: 100%;
+      min-height: 56px; text-align: left; border: none; border-bottom: 1px solid var(--gray-2);
+      background: transparent; padding: 10px 2px; cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .task-row:last-child { border-bottom: none; }
+    .task-row.done .task-primary { text-decoration: line-through; color: var(--gray-4); }
+    .task-box {
+      width: 28px; height: 28px; flex-shrink: 0; margin-top: 2px;
+      border: 2px solid var(--dark); border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font: 800 16px 'Manrope', sans-serif; color: var(--white); background: var(--white);
+    }
+    .task-row.done .task-box { background: var(--green); border-color: var(--green); }
+    .task-main { flex: 1; min-width: 0; }
+    .task-primary { display: block; font: 700 16px 'Manrope', sans-serif; color: var(--dark); }
+    .task-alt { display: block; font: 500 13px 'Manrope', sans-serif; color: var(--gray-4); margin-top: 2px; }
+    .task-who { display: block; font: 700 13px 'Manrope', sans-serif; color: var(--green); margin-top: 3px; }
+    .save-error-banner {
+      background: #FCEBEB; color: var(--red); border-radius: 12px;
+      padding: 12px 14px; margin-bottom: 10px; font: 700 14px 'Manrope', sans-serif;
     }
 
     /* Compact "Listo" card variant */
@@ -941,8 +1016,8 @@
     }
     .wpack-list ul { list-style: none; margin: 0; padding: 0; }
     .wpack-list li {
-      display: flex; align-items: center; gap: 6px;
-      padding: 3px 0; line-height: 1.3;
+      display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+      padding: 8px 0; line-height: 1.3;
       border-top: 1px solid rgba(0, 0, 0, 0.06);
     }
     .wpack-list li:first-child { border-top: none; }
@@ -951,14 +1026,14 @@
     .wpack-list .pack-date  { font: 400 11px 'Manrope', sans-serif; color: #888; }
     /* Per-case checkbox slots — tap to toggle pack state. */
     .wpack-list .pack-slots {
-      display: flex; flex-wrap: wrap; gap: 4px; margin-left: 8px;
+      display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; margin: 4px 0 0;
     }
     .wpack-list .pack-slot {
-      width: 22px; height: 22px;
+      width: 44px; height: 44px;
       display: inline-flex; align-items: center; justify-content: center;
-      border: 1.5px solid #ccc; border-radius: 4px;
-      font: 700 11px 'Manrope', sans-serif; color: transparent;
-      background: transparent; cursor: pointer;
+      border: 1.5px solid #ccc; border-radius: 8px;
+      font: 700 18px 'Manrope', sans-serif; color: transparent;
+      background: var(--white); cursor: pointer;
       transition: background 0.15s, color 0.15s, border-color 0.15s;
       padding: 0;
     }
@@ -1160,6 +1235,7 @@
       const role = (new URLSearchParams(window.location.search).get('role') || '').toLowerCase().trim();
       const pageKey = {
         shape: 'production:shape',
+        dough: 'production:shape',
         bfp: 'production:bfp',
         dips: 'production:dips',
         stock: 'production:stock',
@@ -1220,7 +1296,7 @@
   try {
     const params = new URLSearchParams(window.location.search);
     const role = (params.get('role') || '').toLowerCase().trim();
-    const worker = role === 'shape' || role === 'bfp' || role === 'dips' || role === 'stock';
+    const worker = role === 'shape' || role === 'dough' || role === 'bfp' || role === 'dips' || role === 'stock';
     let lang = params.get('lang');
     if (lang !== 'es' && lang !== 'en') {
       try { lang = localStorage.getItem('prod-lang'); } catch (_) { lang = null; }
@@ -1382,6 +1458,15 @@
     priorCompletions,
     shipOnlyCards,
   } from '../../scripts/bfp-pack.js?v=2026-12-08-pack-dates';
+  import { pretzelDeltaToAppend } from '../../scripts/stepper-delta.js?v=2026-12-09-stepper';
+  import {
+    BOH_TASKS,
+    completionKey,
+    formatTaskClock,
+    resolveBohCompletions,
+    shouldSurfaceClosing,
+    tasksForTeam,
+  } from '../../scripts/boh-tasks.js?v=2026-12-09-boh';
 
   // Shape-only catering + box expansion. ENABLED BY DEFAULT — catering
   // boxes (Catering: ...) and FOH Placeholder deliveries skip BFP and
@@ -1590,7 +1675,7 @@
   const _urlSearch    = new URLSearchParams(window.location.search);
   const _langParam    = _urlSearch.get('lang');
   const _roleParamRaw = _urlSearch.get('role');
-  const _isWorkerView = _roleParamRaw === 'shape' || _roleParamRaw === 'bfp' || _roleParamRaw === 'dips' || _roleParamRaw === 'stock';
+  const _isWorkerView = _roleParamRaw === 'shape' || _roleParamRaw === 'dough' || _roleParamRaw === 'bfp' || _roleParamRaw === 'dips' || _roleParamRaw === 'stock';
   const _langStored   = (() => { try { return localStorage.getItem('prod-lang'); } catch { return null; } })();
   const _langBrowser  = (navigator.language || '').toLowerCase().startsWith('es') ? 'es' : 'en';
   let appLang = ['en','es'].includes(_langParam)  ? _langParam
@@ -1653,8 +1738,8 @@
       save:           'Save',
       cancel:         'Cancel',
       // Empty states
-      nothing_today:  'Nothing scheduled today.',
-      all_clear:      'All clear — nothing assigned to you today.',
+      nothing_today:  'Nothing to make today.',
+      all_clear:      'All clear — nothing for you to make today.',
       nothing_for:    ({team}) => `Nothing for ${team} today.`,
       check_other:    ({team}) => `Check the ${team} tab.`,
       no_prod_extra:  'All upcoming orders covered, or no deliveries within production windows.',
@@ -1726,8 +1811,8 @@
       foh_only:       ({list}) => `FOH only (not scheduled): ${list}`,
       tomorrow_pending:({n}) => `${n} batch${n !== 1 ? 'es' : ''} scheduled tomorrow — earliest item not yet in production window`,
       // Phase A — UIUX redesign keys
-      header_shape_team: 'Shape Team',
-      header_bfp_team:   'BFP Team',
+      header_shape_team: 'Dough',
+      header_bfp_team:   'Bake & pack',
       header_dips_team:  'Dips Team',
       header_stock_team: 'Stock Team',
       section_pending:   'PENDING TODAY',
@@ -1814,8 +1899,8 @@
       save_stock:     'Guardar inventario',
       save:           'Guardar',
       cancel:         'Cancelar',
-      nothing_today:  'Nada programado hoy.',
-      all_clear:      'Todo listo — nada asignado para hoy.',
+      nothing_today:  'Nada que hacer hoy.',
+      all_clear:      'Todo listo — nada que hacer hoy.',
       nothing_for:    ({team}) => `Nada para ${team} hoy.`,
       check_other:    ({team}) => `Revisa la pestaña de ${team}.`,
       no_prod_extra:  'Todos los pedidos cubiertos o sin entregas en ventana de producción.',
@@ -1881,8 +1966,8 @@
       foh_only:       ({list}) => `Solo mostrador (no programado): ${list}`,
       tomorrow_pending:({n}) => `${n} ${n !== 1 ? 'tandas' : 'tanda'} programada${n !== 1 ? 's' : ''} mañana — fuera de ventana hoy`,
       // Phase A — UIUX redesign keys
-      header_shape_team: 'Equipo de Masa',
-      header_bfp_team:   'Equipo HCE',
+      header_shape_team: 'Masa',
+      header_bfp_team:   'Horno y empaque',
       header_dips_team:  'Equipo de Salsas',
       header_stock_team: 'Equipo de Inventario',
       section_pending:   'PENDIENTE HOY',
@@ -1953,16 +2038,17 @@
     return String(Math.round(v * 10) / 10);
   };
 
-  // Role from ?role=shape | ?role=bfp | ?role=foh | (default = manager).
+  // Role from ?role=shape | ?role=dough | ?role=bfp | ?role=foh | (default = manager).
+  // dough is the staff name for the shaping team and uses the same view as shape.
   // Used to scope the UI so each team only sees their own surface:
-  //   shape → only Shape tab
+  //   shape / dough → only the dough list
   //   bfp   → only BFP tab
   //   foh   → only Dips (Cheese tab) + Stock tabs — FOH manages dip
   //           production and on-hand counts; doesn't touch shape/BFP.
   // Normalize to lowercase so ?role=FOH / ?role=Shape / etc. all work the
   // same. Unknown values fall through to 'manager'.
   const _roleParam = (new URLSearchParams(window.location.search).get('role') || '').toLowerCase().trim();
-  const userRole   = _roleParam === 'shape' ? 'shape'
+  const userRole   = (_roleParam === 'shape' || _roleParam === 'dough') ? 'shape'
                   : _roleParam === 'bfp'   ? 'bfp'
                   : _roleParam === 'foh'   ? 'foh'
                   : _roleParam === 'dips'  ? 'dips'
@@ -2008,6 +2094,13 @@
   let lastSavedPretzels = {};
   const saveTimers      = {};
   const SAVE_DEBOUNCE_MS = 1000;
+  // pendingEdits[key] is the unsent stepper change.
+  // mode 'delta' is tap buttons (+/- one batch or tray).
+  // mode 'absolute' is a typed pretzel count, rebased on the server at save time.
+  const pendingEdits = {};
+  const stepperSaveFlight = {};
+  // Optimistic checklist ticks, keyed like the log, until the append lands.
+  const bohPending = {};
 
   // ─── DATE HELPERS ─────────────────────────────────────────────────────────
 
@@ -2743,18 +2836,20 @@
     const rest = type === 'bfp'
       ? bakeItems.filter((d) => d.bucket === 'done' || !itemHasPriorityCustomer(d))
       : bakeItems;
+    const first = rest.filter(d => d.bucket === 'morning' || d.bucket === 'overdue');
     const groups = {
-      pending:  rest.filter(d => d.bucket === 'morning' || d.bucket === 'overdue' || d.bucket === 'pending'),
+      pending:  rest.filter(d => d.bucket === 'pending'),
       progress: rest.filter(d => d.bucket === 'progress'),
       done:     rest.filter(d => d.bucket === 'done'),
     };
+    const firstLabel = appLang === 'es' ? 'HAZ ESTO PRIMERO' : 'DO THIS FIRST';
     let html = '';
-    if (shipping.length > 0) {
-      html += `<div class="status-section-label ship">${t('section_shipping')}</div>`;
-      html += shipping.map(d => renderWorkerCard(type, dateStr, d)).join('');
-    }
     if (priority.length > 0) {
       html += priority.map(d => renderWorkerCard(type, dateStr, d)).join('');
+    }
+    if (first.length > 0) {
+      html += `<div class="status-section-label pending">${firstLabel}</div>`;
+      html += first.map(d => renderWorkerCard(type, dateStr, d)).join('');
     }
     if (groups.progress.length > 0) {
       html += `<div class="status-section-label progress">${t('section_progress')}</div>`;
@@ -2763,6 +2858,10 @@
     if (groups.pending.length > 0) {
       html += `<div class="status-section-label pending">${t('section_pending')}</div>`;
       html += groups.pending.map(d => renderWorkerCard(type, dateStr, d)).join('');
+    }
+    if (shipping.length > 0) {
+      html += `<div class="status-section-label ship">${t('section_shipping')}</div>`;
+      html += shipping.map(d => renderWorkerCard(type, dateStr, d)).join('');
     }
     if (groups.done.length > 0) {
       html += `<div class="status-section-label done">${t('section_done')}</div>`;
@@ -3107,11 +3206,15 @@
     }).join('');
     const totalCases = packs.reduce((s, p) => s + (p.caseCount || 0), 0);
     const labelTxt = appLang === 'es' ? 'Cajas a empacar' : 'Cases to pack';
+    const labelHint = appLang === 'es'
+      ? 'Etiqueta la caja al marcarla'
+      : 'Label the box when you check it';
     const totalLine = totalCases > 0
       ? ` · <strong>${totalCases}</strong>`
       : '';
     return `<div class="wpack-list">
       <div class="wpack-label">${labelTxt}${totalLine}</div>
+      <div class="whelper" style="text-align:left;margin:0 0 4px">${esc(labelHint)}</div>
       <ul>${items}</ul>
     </div>`;
   }
@@ -3143,8 +3246,9 @@
     const stepperKey = `${type}|${dateStr}|${d.sku}`;
     const totalBatches = d.totalBatches;
     const origP     = d.origP;
-    const madeP     = d.madeP;
-    const madeBatches = d.madeBatches;
+    // Live count includes taps that have not reached the log yet.
+    const madeP     = Math.round(getCurrentPretzels(type, dateStr, d.sku));
+    const madeBatches = bs > 0 ? madeP / bs : d.madeBatches;
 
     // BFP team thinks in TRAYS (baking sheets). Shape thinks in BATCHES.
     // For BFP: derive tray counts from pretzel totals (more reliable than
@@ -3279,7 +3383,7 @@
       ? `<div class="wdefer-row">${deferBtnHtml}${undoDeferBtnHtml}${deferNoteHtml}</div>`
       : '';
 
-    return `<div class="wcard status-${d.bucket}" style="--wcard-stripe:${stripe}">
+    return `<div class="wcard status-${d.bucket}" style="--wcard-stripe:${stripe}" data-sku-card="${esc(d.sku)}">
       <div class="wcard-head">
         <div>
           <div class="wcard-name">${esc(skuDisplayName(d.sku))}</div>
@@ -3290,27 +3394,11 @@
       ${isBFP ? priorityBadgeHtml(d) : ''}
       ${priorChip}
 
-      <div class="wcard-metrics">
-        <div class="wmetric">
-          <div class="wmetric-label">${t(metricKey)}</div>
-          <div class="wmetric-value"><strong>${dispMade}</strong><span class="of"> / ${dispTotal}</span></div>
-          <div class="pip-row">${pipsHtml}</div>
-        </div>
-        <div class="wmetric">
-          <div class="wmetric-label">${t('metric_pretzels')}</div>
-          <div class="wmetric-value">
-            <input type="number" class="wmetric-input" min="0" inputmode="numeric"
-                   value="${madeP}"
-                   data-log-input data-key="${esc(stepperKey)}"
-                   id="rli-${esc(type)}-${esc(d.sku)}">
-            <span class="of"> / ${origP}</span>
-          </div>
-          <div class="pbar"><div class="pbar-fill" style="width:${barPct}%"></div></div>
-        </div>
+      <div class="wprogress">
+        <div class="wprogress-count"><strong>${dispMade}</strong><span class="of"> / ${dispTotal}</span></div>
+        <div class="wprogress-unit">${t(metricKey)}</div>
+        <div class="pip-row">${pipsHtml}</div>
       </div>
-
-      ${packListHtml}
-      ${!isBFP ? renderIngredientScanSection(dateStr, d.sku) : ''}
 
       <div class="wstepper">
         <button class="wstep-btn" data-log-step data-key="${esc(stepperKey)}" data-delta="-1" ${madeP <= 0 ? 'disabled' : ''}>−</button>
@@ -3318,10 +3406,20 @@
         <button class="wstep-btn" data-log-step data-key="${esc(stepperKey)}" data-delta="1">+</button>
         ${stepStatus}
       </div>
-
-      ${deferRowHtml}
-
       <div class="whelper">${esc(helper)}</div>
+      <div class="wpretzel-row">
+        <span>${t('metric_pretzels')}</span>
+        <input type="number" class="wmetric-input" min="0" inputmode="numeric"
+               value="${madeP}"
+               data-log-input data-key="${esc(stepperKey)}"
+               id="rli-${esc(type)}-${esc(d.sku)}">
+        <span class="of"> / ${origP}</span>
+      </div>
+      <div class="pbar"><div class="pbar-fill" style="width:${barPct}%"></div></div>
+
+      ${packListHtml}
+      ${!isBFP ? renderIngredientScanSection(dateStr, d.sku) : ''}
+      ${deferRowHtml}
       <button class="wdetails-toggle" data-details-toggle data-sku="${esc(d.sku)}">ⓘ ${t('details_link')}</button>
       <div class="wdetails-panel" id="wdp-${esc(type)}-${esc(d.sku)}" style="display:none">
         <div>${t('details_raw')}: 🧊 ${dough} ${t('dough_label')} · ❄️ ${frozen} ${t('frozen_label')}</div>
@@ -3330,19 +3428,175 @@
     </div>`;
   }
 
+  function ingredientLogLink() {
+    if (dayTab !== 'shape' && userRole !== 'shape') return '';
+    const label = appLang === 'es' ? 'Ver historial de ingredientes →' : 'View ingredient log →';
+    return `<a href="../shape-ingredients/index.html" target="_blank" rel="noopener" class="ingredient-log-link">${label}</a>`;
+  }
+
+  function taskStrings() {
+    if (appLang === 'es') {
+      return {
+        title: 'Tareas de hoy',
+        left: (n) => (n === 1 ? '1 pendiente' : `${n} pendientes`),
+        none: 'Todo listo',
+        during: 'Mientras trabajas',
+        closing: 'Antes de irte',
+        hint: 'Toca para marcar. Se guarda tu nombre y la hora.',
+        someone: 'Alguien',
+      };
+    }
+    return {
+      title: "Today's tasks",
+      left: (n) => (n === 1 ? '1 left' : `${n} left`),
+      none: 'All done',
+      during: 'While you work',
+      closing: 'Before you leave',
+      hint: 'Tap to mark it done. Your name and the time are saved.',
+      someone: 'Someone',
+    };
+  }
+
+  function firstActionable(type, items) {
+    const shipping = type === 'bfp' ? items.filter((d) => d.bucket === 'ship-only') : [];
+    const bakeItems = type === 'bfp' ? items.filter((d) => d.bucket !== 'ship-only') : items;
+    const priority = type === 'bfp'
+      ? bakeItems.filter((d) => d.bucket !== 'done' && itemHasPriorityCustomer(d))
+      : [];
+    const rest = type === 'bfp'
+      ? bakeItems.filter((d) => d.bucket === 'done' || !itemHasPriorityCustomer(d))
+      : bakeItems;
+    const first = rest.filter((d) => d.bucket === 'morning' || d.bucket === 'overdue');
+    const progress = rest.filter((d) => d.bucket === 'progress');
+    const pending = rest.filter((d) => d.bucket === 'pending');
+    return priority[0] || first[0] || progress[0] || pending[0] || shipping[0] || null;
+  }
+
+  function renderNextBanner(type, dateStr, items) {
+    const next = firstActionable(type, items);
+    if (!next) return '';
+    const kicker = appLang === 'es' ? 'Siguiente' : 'Next';
+    const live = Math.round(getCurrentPretzels(type, dateStr, next.sku));
+    const ts = getTraySize(next.sku);
+    const bs = getBatchSize(next.sku);
+    let sub;
+    if (next.shipOnly) {
+      sub = appLang === 'es' ? 'Empaca estos pedidos' : 'Pack these orders';
+    } else if (type === 'bfp' && ts > 0) {
+      const madeU = Math.floor(live / ts);
+      const totalU = Math.ceil(next.origP / ts);
+      sub = appLang === 'es'
+        ? `${madeU} de ${totalU} bandejas · toca + al terminar una`
+        : `${madeU} of ${totalU} trays · tap + when you finish one`;
+    } else {
+      const madeU = bs ? Math.floor(live / bs) : 0;
+      const totalU = Math.ceil(next.totalBatches);
+      sub = appLang === 'es'
+        ? `${madeU} de ${totalU} tandas · toca + al terminar una`
+        : `${madeU} of ${totalU} batches · tap + when you finish one`;
+    }
+    return `<button type="button" class="next-banner" data-scroll-sku="${esc(next.sku)}">
+      <div class="next-kicker">${esc(kicker)}</div>
+      <div class="next-name">${esc(skuDisplayName(next.sku))}</div>
+      <div class="next-sub">${esc(sub)}</div>
+    </button>`;
+  }
+
+  function renderLabelBanner() {
+    const primary = appLang === 'es'
+      ? 'Etiqueta cada caja en cuanto la cierres.'
+      : 'Label each box as soon as you close it.';
+    const alt = appLang === 'es'
+      ? "Label each box as soon as you close it. Don't wait until the end."
+      : 'Etiqueta cada caja en cuanto la cierres. No esperes al final.';
+    return `<div class="label-now" role="note"><strong>${esc(primary)}</strong><span>${esc(alt)}</span></div>`;
+  }
+
+  function renderBohChecklist(type, dateStr, productionClear) {
+    const tasks = tasksForTeam(dateStr, type, BOH_TASKS);
+    if (!tasks.length) return '';
+    const saved = resolveBohCompletions(productionLogs);
+    const copy = taskStrings();
+    const surface = shouldSurfaceClosing(denverHour(new Date()), productionClear);
+    const decorated = tasks.map((task) => {
+      const key = completionKey(type, dateStr, task.id);
+      const hit = bohPending[key] || saved[key] || null;
+      return { task, hit, done: !!(hit && hit.done) };
+    });
+    const openCount = decorated.filter((row) => !row.done).length;
+    const groups = [
+      { when: 'during', label: copy.during },
+      { when: 'closing', label: copy.closing },
+    ];
+    if (surface) groups.reverse();
+    let body = '';
+    groups.forEach((group) => {
+      const rows = decorated
+        .filter((row) => (row.task.when === 'closing') === (group.when === 'closing'))
+        .sort((a, b) => Number(a.done) - Number(b.done));
+      if (!rows.length) return;
+      const leaveNow = surface && group.when === 'closing';
+      body += `<div class="task-group${leaveNow ? ' leave-now' : ''}">`;
+      body += `<div class="task-group-label">${esc(group.label)}</div>`;
+      rows.forEach((row) => {
+        const primary = appLang === 'es' ? row.task.es : row.task.en;
+        const alt = appLang === 'es' ? row.task.en : row.task.es;
+        const whoName = row.hit && (row.hit.staffName || copy.someone);
+        const who = row.done && row.hit
+          ? `${whoName} · ${formatTaskClock(row.hit.timeStamp, appLang)}`
+          : '';
+        body += `<button type="button" class="task-row${row.done ? ' done' : ''}"
+          data-boh-toggle data-task-id="${esc(row.task.id)}" data-team="${esc(type)}" data-date="${esc(dateStr)}"
+          aria-pressed="${row.done ? 'true' : 'false'}">
+          <span class="task-box" aria-hidden="true">${row.done ? '✓' : ''}</span>
+          <span class="task-main">
+            <span class="task-primary">${esc(primary)}</span>
+            <span class="task-alt">${esc(alt)}</span>
+            ${who ? `<span class="task-who">${esc(who)}</span>` : ''}
+          </span>
+        </button>`;
+      });
+      body += '</div>';
+    });
+    const left = openCount === 0 ? copy.none : copy.left(openCount);
+    return `<section class="task-card${surface ? ' surface-closing' : ''}" aria-label="${esc(copy.title)}">
+      <div class="task-card-title">${esc(copy.title)} · ${esc(left)}</div>
+      <div class="task-card-sub">${esc(copy.hint)}</div>
+      ${body}
+    </section>`;
+  }
+
   function renderWorkerDayView(type, dateStr) {
     const items = buildWorkerItems(type, dateStr);
 
-    // Day meter: this team's totals
-    const totalBatches = items.reduce((s, d) => s + d.totalBatches, 0);
-    const madeBatches  = items.reduce((s, d) => s + d.madeBatches, 0);
-    const totalP       = items.reduce((s, d) => s + d.origP, 0);
-    const madeP        = items.reduce((s, d) => s + d.madeP, 0);
-    const meterPct     = totalP > 0 ? Math.min(100, Math.round((madeP / totalP) * 100)) : 0;
-    const meterHtml    = totalP > 0 ? `
+    // Day meter: trays for bake, batches for dough. Display only.
+    let madeUnits = 0;
+    let totalUnits = 0;
+    let totalP = 0;
+    let madeP = 0;
+    items.forEach((d) => {
+      if (d.shipOnly) return;
+      const live = Math.round(getCurrentPretzels(type, dateStr, d.sku));
+      const ts = getTraySize(d.sku);
+      totalP += d.origP;
+      madeP += live;
+      if (type === 'bfp' && ts > 0) {
+        madeUnits += Math.floor(live / ts);
+        totalUnits += Math.ceil(d.origP / ts);
+      } else {
+        const bs = getBatchSize(d.sku) || 1;
+        madeUnits += live / bs;
+        totalUnits += d.totalBatches;
+      }
+    });
+    const meterPct = totalP > 0 ? Math.min(100, Math.round((madeP / totalP) * 100)) : 0;
+    const unit = type === 'bfp'
+      ? (appLang === 'es' ? 'bandejas hechas' : 'trays done')
+      : (appLang === 'es' ? 'tandas hechas' : 'batches done');
+    const meterHtml = totalP > 0 ? `
       <div class="wmeter">
         <div class="wmeter-row">
-          <span><strong>${fmtBatches(madeBatches)}</strong> / ${fmtBatches(totalBatches)} ${appLang === 'es' ? 'tandas hechas' : 'batches done'}</span>
+          <span><strong>${fmtBatches(madeUnits)}</strong> / ${fmtBatches(totalUnits)} ${unit}</span>
           <span class="pretzels">${madeP} / ${totalP} pretzels</span>
         </div>
         <div class="wmeter-bar"><div class="wmeter-fill" style="width:${meterPct}%"></div></div>
@@ -3350,9 +3604,13 @@
 
     const bakeItems = items.filter((d) => !d.shipOnly);
     const allDone = bakeItems.length > 0 && bakeItems.every((d) => d.bucket === 'done');
-    // Pretzel cards can all be done while cheese is still overdue. Don't
-    // tell the crew to close the app until today's dip batches are done too.
-    const celebrate = allDone && !dipsOutstanding(dateStr) ? `
+    const savedTasks = resolveBohCompletions(productionLogs);
+    const openTasks = tasksForTeam(dateStr, type).filter((task) => {
+      const hit = bohPending[completionKey(type, dateStr, task.id)] || savedTasks[completionKey(type, dateStr, task.id)];
+      return !(hit && hit.done);
+    }).length;
+    // Don't tell the crew to close the app while dips or today's tasks are open.
+    const celebrate = allDone && !dipsOutstanding(dateStr) && openTasks === 0 ? `
       <div class="celebrate-banner">
         <div class="celebrate-banner-title">${t('celebrate_title')}</div>
         <div class="celebrate-banner-sub">${t('celebrate_sub')}</div>
@@ -3365,13 +3623,18 @@
     // Walk-in button at the bottom
     const extraBtn = `<button class="log-btn-extra" data-extra-btn data-type="${esc(type)}" data-date="${esc(dateStr)}" style="margin-top:14px">${t('add_unsched')}</button>`;
 
-    // Ingredient scan fields now live inside each dough type's own card
-    // (renderWorkerCard) — this is just the one link to the full review page.
-    const ingredientLogLinkHtml = type === 'shape'
-      ? `<a href="../shape-ingredients/index.html" target="_blank" rel="noopener" class="ingredient-log-link">${appLang === 'es' ? 'Ver historial de ingredientes →' : 'View ingredient log →'}</a>`
-      : '';
+    const ingredientLogLinkHtml = type === 'shape' ? ingredientLogLink() : '';
+    const productionClear = bakeItems.length === 0 || allDone;
+    const checklist = renderBohChecklist(type, dateStr, productionClear);
+    const label = type === 'bfp' ? renderLabelBanner() : '';
+    const next = renderNextBanner(type, dateStr, items);
+    const surface = shouldSurfaceClosing(denverHour(new Date()), productionClear);
+    const work = meterHtml + celebrate + sectionsHtml;
+    const flow = surface
+      ? next + label + checklist + work
+      : next + label + work + checklist;
 
-    return ingredientLogLinkHtml + meterHtml + celebrate + sectionsHtml + extraBtn + renderDipsSection(dateStr);
+    return ingredientLogLinkHtml + flow + extraBtn + renderDipsSection(dateStr);
   }
 
   // ─── RENDER DAY VIEW ──────────────────────────────────────────────────────
@@ -3410,17 +3673,20 @@
 
     if (userRole !== 'manager') {
       const dipsHtml = renderDipsSection(dateStr);
-      // Worker views — keep existing "nothing today" behaviour when their team has no work.
-      // Dip batches still render underneath so a clear pretzel day doesn't hide them.
+      // A clear make-day still shows today's cleaning. Dip batches stay underneath.
       if (!hasShape && !hasBfp && !shippingToday) {
-        return `<div class="no-prod">${t('nothing_today')}<br>
-          <span style="font-size:13px;color:var(--gray-3)">${t('no_prod_extra')}</span>
+        const checklist = renderBohChecklist(type, dateStr, true);
+        const label = type === 'bfp' ? renderLabelBanner() : '';
+        return `${type === 'shape' ? ingredientLogLink() : ''}${label}${checklist}<div class="no-prod">${t('nothing_today')}<br>
+          <span style="font-size:14px;color:var(--gray-3)">${t('no_prod_extra')}</span>
         </div>${dipsHtml}`;
       }
       if (!teamHas && !shippingToday) {
-        const teamLabel = type === 'shape' ? t('shape_label') : t('bfp_label');
-        return `<div class="no-prod" style="padding:32px 20px">${t('nothing_for', { team: teamLabel })}<br>
-          <span style="font-size:13px;color:var(--gray-3)">${t('all_clear')}</span></div>${dipsHtml}`;
+        const teamLabel = type === 'shape' ? t('header_shape_team') : t('header_bfp_team');
+        const checklist = renderBohChecklist(type, dateStr, true);
+        const label = type === 'bfp' ? renderLabelBanner() : '';
+        return `${label}${checklist}<div class="no-prod" style="padding:32px 20px">${t('nothing_for', { team: teamLabel })}<br>
+          <span style="font-size:14px;color:var(--gray-3)">${t('all_clear')}</span></div>${dipsHtml}`;
       }
       return renderWorkerDayView(type, dateStr);
     }
@@ -4823,9 +5089,34 @@
   }
 
   function getCurrentPretzels(type, dateStr, sku) {
-    // Local state takes priority; falls back to server state
-    return loggedPretzels[type]?.[dateStr]?.[sku]
-      ?? getMadePretzels(type, dateStr, sku);
+    const server = getMadePretzels(type, dateStr, sku);
+    const edit = pendingEdits[`${type}|${dateStr}|${sku}`];
+    if (!edit) return server;
+    if (edit.mode === 'absolute') return Math.max(0, edit.pretzels);
+    return Math.max(0, server + edit.pretzels);
+  }
+
+  function renderPreservingScroll() {
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  }
+
+  function showStepperError() {
+    const host = document.getElementById('alert-area');
+    if (!host) return;
+    const msg = appLang === 'es'
+      ? 'No se guardó. Revisa la conexión y vuelve a tocar.'
+      : "That didn't save. Check the connection and tap again.";
+    let banner = document.getElementById('stepper-error');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'stepper-error';
+      banner.className = 'save-error-banner';
+      banner.setAttribute('role', 'alert');
+      host.prepend(banner);
+    }
+    banner.textContent = msg;
   }
 
   function getLastSavedPretzels(type, dateStr, sku) {
@@ -4906,26 +5197,32 @@
   }
 
   function bumpStepper(type, dateStr, sku, deltaSign) {
-    // deltaSign is +1 or -1 — actual increment is the SKU's stepDelta (batch or tray)
+    // deltaSign is +1 or -1 — actual increment is the SKU's stepDelta (batch or tray).
+    // The pending change is only that tap, not the gap back to a stale total.
     const stepDelta = getStepDelta(type, sku);
     if (!stepDelta) return;
-    const cur  = getCurrentPretzels(type, dateStr, sku);
+    const key = `${type}|${dateStr}|${sku}`;
+    const cur = getCurrentPretzels(type, dateStr, sku);
     const next = Math.max(0, cur + (deltaSign * stepDelta));
-    if (next === cur) return;
-    setLocalLog(type, dateStr, sku, next);
-    // Update input value too so user sees the change
-    const inputEl = document.getElementById(`rli-${type}-${sku}`);
-    if (inputEl) inputEl.value = next;
-    updateStepperDom(type, dateStr, sku);
+    const applied = next - cur;
+    if (!applied) return;
+    const edit = pendingEdits[key];
+    if (edit && edit.mode === 'absolute') {
+      pendingEdits[key] = { mode: 'absolute', pretzels: next };
+    } else {
+      const base = edit && edit.mode === 'delta' ? edit.pretzels : 0;
+      pendingEdits[key] = { mode: 'delta', pretzels: base + applied };
+    }
+    renderPreservingScroll();
     scheduleSave(type, dateStr, sku);
   }
 
   function setStepperValue(type, dateStr, sku, rawInput) {
-    // Direct typing: any non-negative integer
+    // A typed number is the total the person wants, rebased onto the server at save.
     const next = Math.max(0, parseInt(rawInput, 10) || 0);
-    const cur  = getCurrentPretzels(type, dateStr, sku);
+    const cur = getCurrentPretzels(type, dateStr, sku);
     if (next === cur) return;
-    setLocalLog(type, dateStr, sku, next);
+    pendingEdits[`${type}|${dateStr}|${sku}`] = { mode: 'absolute', pretzels: next };
     updateStepperDom(type, dateStr, sku, /* skipInput */ true);
     scheduleSave(type, dateStr, sku);
   }
@@ -4990,56 +5287,72 @@
   }
 
   async function saveStepperDelta(type, dateStr, sku) {
+    const key = `${type}|${dateStr}|${sku}`;
+    if (stepperSaveFlight[key]) return;
+    const edit = pendingEdits[key];
+    if (!edit) return;
     const bs = getBatchSize(sku);
     if (!bs) return;
-    const sentP  = getCurrentPretzels(type, dateStr, sku); // value AT save time
-    const lastP  = getLastSavedPretzels(type, dateStr, sku);
-    const deltaP = sentP - lastP;
-    if (deltaP === 0) return;
-    const deltaBatches = deltaP / bs; // fractional OK (typed values may not align to batches)
+    stepperSaveFlight[key] = true;
+    delete pendingEdits[key];
     const statusEl = document.getElementById(`rls-${type}-${sku}`);
-    if (statusEl) { statusEl.className = 'row-log-status saving'; statusEl.textContent = appLang === 'es' ? 'guardando…' : 'saving…'; }
+    if (statusEl) {
+      statusEl.className = 'row-log-status saving';
+      statusEl.textContent = appLang === 'es' ? 'guardando…' : 'saving…';
+    }
+    let posted = false;
     try {
-      await appendLog(PRODUCTION_LOG, {
-        action:      type === 'shape' ? 'shape_done' : 'bfp_done',
-        date:        dateStr,
-        completions: JSON.stringify([{ sku, batches: deltaBatches }]),
-        workers:     getWorkers(type, dateStr),
-        timeStamp:   new Date().toISOString(),
+      // Typed totals rebase onto a fresh read. Taps append only themselves.
+      if (edit.mode === 'absolute') await loadProduction();
+      const serverP = getMadePretzels(type, dateStr, sku);
+      const deltaP = pretzelDeltaToAppend({
+        mode: edit.mode,
+        pendingPretzels: edit.pretzels,
+        serverPretzels: serverP,
       });
-      // Always update lastSaved to what we sent — next save's delta is computed
-      // from this baseline regardless of further user input.
-      if (!lastSavedPretzels[type])           lastSavedPretzels[type] = {};
-      if (!lastSavedPretzels[type][dateStr])  lastSavedPretzels[type][dateStr] = {};
-      lastSavedPretzels[type][dateStr][sku] = sentP;
-      // Pull fresh server state and rebuild schedule (so other SKUs reflect changes)
-      await loadProduction();
-      schedule = buildOptimalSchedule();
-      // Only sync local with server if user hasn't typed since save started.
-      // If they have, leave their in-progress value alone — next debounced save
-      // will compute the delta against the now-up-to-date lastSaved (sentP).
-      const localNow   = loggedPretzels[type]?.[dateStr]?.[sku];
-      const userQuiet  = localNow === sentP;
-      if (userQuiet) {
-        const newServerP = getMadePretzels(type, dateStr, sku);
-        setLocalLog(type, dateStr, sku, newServerP);
-        lastSavedPretzels[type][dateStr][sku] = newServerP;
+      if (deltaP !== 0) {
+        await appendLog(PRODUCTION_LOG, {
+          action: type === 'shape' ? 'shape_done' : 'bfp_done',
+          date: dateStr,
+          completions: JSON.stringify([{ sku, batches: deltaP / bs }]),
+          workers: getWorkers(type, dateStr),
+          timeStamp: new Date().toISOString(),
+        });
+        posted = true;
       }
-      // If the user is mid-typing, skip full re-render to preserve focus.
+      let refreshed = false;
+      try {
+        await loadProduction();
+        schedule = buildOptimalSchedule();
+        refreshed = true;
+      } catch (refreshErr) {
+        // The row landed. Don't put the same delta back in the queue.
+        refreshed = false;
+      }
       const activeIsLogInput = document.activeElement?.matches?.('[data-log-input]');
       if (activeIsLogInput) {
-        updateStepperDom(type, dateStr, sku, /* skipInput */ document.activeElement?.id === `rli-${type}-${sku}`);
+        updateStepperDom(type, dateStr, sku, document.activeElement?.id === `rli-${type}-${sku}`);
       } else {
-        render();
+        renderPreservingScroll();
+      }
+      if (!refreshed) showStepperError();
+    } catch (e) {
+      if (!posted && !pendingEdits[key]) pendingEdits[key] = edit;
+      else if (!posted && edit.mode === 'delta' && pendingEdits[key] && pendingEdits[key].mode === 'delta') {
+        pendingEdits[key] = {
+          mode: 'delta',
+          pretzels: pendingEdits[key].pretzels + edit.pretzels,
+        };
       }
       if (statusEl) {
-        statusEl.className = 'row-log-status saved';
-        statusEl.textContent = '✓';
-        setTimeout(() => updateStepperDom(type, dateStr, sku), 1500);
+        statusEl.className = 'row-log-status error';
+        statusEl.textContent = appLang === 'es' ? 'error' : 'error';
       }
-    } catch (e) {
-      if (statusEl) { statusEl.className = 'row-log-status error'; statusEl.textContent = 'error'; }
+      showStepperError();
       console.error('Log save failed:', e);
+    } finally {
+      stepperSaveFlight[key] = false;
+      if (pendingEdits[key]) scheduleSave(type, dateStr, sku);
     }
   }
 
@@ -5282,6 +5595,57 @@
     bindActions();
   }
 
+  async function toggleBohTask(btn) {
+    const taskId = btn.dataset.taskId;
+    const team = btn.dataset.team;
+    const dateStr = btn.dataset.date;
+    if (!taskId || !team || !dateStr) return;
+    const key = completionKey(team, dateStr, taskId);
+    const saved = resolveBohCompletions(productionLogs);
+    const current = bohPending[key] || saved[key];
+    const nextDone = !(current && current.done);
+    const session = getSessionUnlock();
+    const entry = {
+      taskId,
+      team,
+      date: dateStr,
+      done: nextDone,
+      staffName: (session && (session.name || session.staffRef)) || '',
+      staffRef: (session && session.staffRef) || '',
+      timeStamp: new Date().toISOString(),
+    };
+    bohPending[key] = entry;
+    renderPreservingScroll();
+    try {
+      await appendLog(PRODUCTION_LOG, {
+        action: 'boh_task',
+        taskId,
+        team,
+        date: dateStr,
+        done: nextDone ? '1' : '0',
+        staffName: entry.staffName,
+        staffRef: entry.staffRef,
+        timeStamp: entry.timeStamp,
+      });
+      productionLogs.push({
+        action: 'boh_task',
+        taskId,
+        team,
+        date: dateStr,
+        done: nextDone ? '1' : '0',
+        staffName: entry.staffName,
+        staffRef: entry.staffRef,
+        timeStamp: entry.timeStamp,
+      });
+      delete bohPending[key];
+    } catch (err) {
+      delete bohPending[key];
+      renderPreservingScroll();
+      showStepperError();
+      console.error(err);
+    }
+  }
+
   // ─── BIND ACTIONS ─────────────────────────────────────────────────────────
 
   function bindActions() {
@@ -5324,6 +5688,17 @@
         const delta = parseInt(btn.dataset.delta, 10);
         bumpStepper(type, dateStr, sku, delta);
       });
+    });
+    document.querySelectorAll('[data-scroll-sku]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sku = btn.dataset.scrollSku;
+        const card = [...document.querySelectorAll('[data-sku-card]')]
+          .find((el) => el.dataset.skuCard === sku);
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+    document.querySelectorAll('[data-boh-toggle]').forEach(btn => {
+      btn.addEventListener('click', () => { toggleBohTask(btn); });
     });
     document.querySelectorAll('[data-pack-toggle]').forEach(btn => {
       btn.addEventListener('click', () => togglePackedCase(btn));
@@ -6035,7 +6410,7 @@
       if (esEl) esEl.className = appLang === 'es' ? 'active-lang' : '';
       if (enEl) enEl.className = appLang === 'en' ? 'active-lang' : '';
       const wb = document.getElementById('worker-week-btn');
-      if (wb) wb.textContent = appLang === 'es' ? 'Sem' : 'Week';
+      if (wb) wb.textContent = appLang === 'es' ? 'Semana' : 'Week';
     }
 
     // Tab bar
@@ -6108,6 +6483,8 @@
   const _isInputBusy = () =>
     document.activeElement?.matches?.('[data-log-input], [data-stock-section], [data-log-step], #extra-val, .inline-onhand-edit, [data-foh-transfer-sheets], [data-ingredient-scan-input]')
     || Object.keys(saveTimers || {}).some(k => saveTimers[k] != null)
+    || Object.keys(pendingEdits).length > 0
+    || Object.keys(stepperSaveFlight).some((k) => stepperSaveFlight[k])
     || [...document.querySelectorAll('[data-stock-section][data-initial-value]')].some(inp => inp.value !== inp.dataset.initialValue);
 
   // Track when the current worker session started so we don't toast diffs
