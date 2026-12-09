@@ -85,6 +85,8 @@ describe('production page access', () => {
     assert.equal(productionPageKey(''), 'production:manager');
     assert.equal(productionPageKey('manager'), 'production:manager');
     assert.equal(productionPageKey('Shape'), 'production:shape');
+    assert.equal(productionPageKey('dough'), 'production:shape');
+    assert.equal(productionPageKey('Dough'), 'production:shape');
     assert.equal(productionPageKey('bfp'), 'production:bfp');
     assert.equal(productionPageKey('dips'), 'production:dips');
     assert.equal(productionPageKey('stock'), 'production:stock');

@@ -153,6 +153,88 @@ export function shipOnlyCards({
 }
 
 /**
+ * Orders the bake phone shows for a production day.
+ * A delivery is included when today's bake schedule names its ship date
+ * for one of its pretzels, or when it ships today and frozen stock already
+ * covered it (pack only). Dips and other skipped SKUs stay off the card.
+ * The card is the whole order: every remaining line, not only the slice
+ * scheduled today.
+ */
+export function ordersOnBakeDay({
+  dateStr,
+  todayStr,
+  scheduleItems = [],
+  deliveries = [],
+  skuAliases = {},
+  shipOnlySkus = [],
+  skipSkus = [],
+}) {
+  const skip = new Set((skipSkus || []).map((sku) => canonicalSku(sku, skuAliases)));
+  const shipOnly = new Set((shipOnlySkus || []).map((sku) => canonicalSku(sku, skuAliases)));
+  const datesBySku = new Map();
+  (scheduleItems || []).forEach((item) => {
+    const sku = canonicalSku(item && item.sku, skuAliases);
+    if (!sku || skip.has(sku)) return;
+    if (!datesBySku.has(sku)) datesBySku.set(sku, new Set());
+    (item.deliveryDates || []).forEach((day) => {
+      if (day) datesBySku.get(sku).add(day);
+    });
+  });
+  const orders = [];
+  (deliveries || []).forEach((deliv) => {
+    if (!deliv || !deliv.deliveryId) return;
+    if (INACTIVE_DELIVERY_STATUSES.has(deliv.status)) return;
+    // eslint-disable-next-line no-underscore-dangle -- flag set by resolveDeliveries
+    if (deliv._shapeOnly) return;
+    const lines = [];
+    lineItemsOf(deliv).forEach((it) => {
+      const sku = canonicalSku(it && it.sku, skuAliases);
+      const qty = Number(it && it.quantity) || 0;
+      if (!sku || skip.has(sku) || qty <= 0) return;
+      const explicitCs = Number(it.caseSize) || 0;
+      const explicitCc = Number(it.caseCount) || 0;
+      lines.push({
+        sku,
+        qty,
+        caseSize: explicitCs > 0 && explicitCc > 0 ? explicitCs : 0,
+        caseCount: explicitCs > 0 && explicitCc > 0 ? explicitCc : 0,
+      });
+    });
+    if (!lines.length) return;
+    const scheduled = lines.some((line) => {
+      const dates = datesBySku.get(line.sku);
+      return dates && dates.has(deliv.date);
+    });
+    const packToday = dateStr === todayStr
+      && deliv.date === todayStr
+      && lines.some((line) => shipOnly.has(line.sku));
+    if (!scheduled && !packToday) return;
+    orders.push({
+      deliveryId: deliv.deliveryId,
+      customer: deliv.customer || deliv.location || '?',
+      date: deliv.date || '',
+      lines,
+    });
+  });
+  orders.sort((a, b) => (a.date || '').localeCompare(b.date || '')
+    || a.customer.localeCompare(b.customer));
+  return orders;
+}
+
+/**
+ * Pretzels in a packed line. Cases times the catalog pack size.
+ * The line's quantity field can disagree (a 4×32 order stored as 144).
+ */
+export function packoutPretzels(line, catalogSize) {
+  const cases = Number(line && line.caseCount) || 0;
+  const size = Number(catalogSize) > 0
+    ? Number(catalogSize)
+    : (Number(line && line.caseSize) || 0);
+  if (cases > 0 && size > 0) return cases * size;
+  return Number(line && line.qty) || 0;
+}
+
+/**
  * Prior-day completion cue. Only the previous calendar day counts.
  * The cue is display-only ("carried over from yesterday"); it is not
  * used when the schedule is computed. Summing every earlier log date

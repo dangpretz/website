@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
+  ordersOnBakeDay,
   packDateSet,
+  packoutPretzels,
   packsForSku,
   previousCalendarDay,
   priorCompletions,
@@ -311,11 +313,71 @@ describe('production page wiring', () => {
     assert.match(html, /priorityBadgeText/);
   });
 
+  it('shows an order on the bake day the planner assigned, even when it ships later', () => {
+    const friday = '2026-12-11';
+    const wednesday = '2026-12-09';
+    const orders = ordersOnBakeDay({
+      dateStr: wednesday,
+      todayStr: wednesday,
+      scheduleItems: [{ sku: '21oz mammoth pretzel', deliveryDates: [friday] }],
+      deliveries: [delivery({
+        id: 'delta',
+        date: friday,
+        customer: 'Delta Center',
+        items: [line('21oz mammoth pretzel', 8)],
+      })],
+    });
+    assert.equal(orders.length, 1);
+    assert.equal(orders[0].customer, 'Delta Center');
+    assert.equal(orders[0].date, friday);
+    assert.equal(orders[0].lines[0].caseCount, 8);
+    const leavingToday = ordersOnBakeDay({
+      dateStr: wednesday,
+      todayStr: wednesday,
+      scheduleItems: [],
+      deliveries: [delivery({
+        id: 'delta',
+        date: friday,
+        customer: 'Delta Center',
+        items: [line('21oz mammoth pretzel', 8)],
+      })],
+    });
+    assert.equal(leavingToday.length, 0);
+  });
+
+  it('counts pretzels as cases times the catalog pack size, not the line quantity', () => {
+    assert.equal(packoutPretzels({
+      caseCount: 4, caseSize: 72, qty: 144,
+    }, 32), 128);
+    assert.equal(packoutPretzels({
+      caseCount: 8, caseSize: 25, qty: 200,
+    }, 25), 200);
+  });
+
   it('builds ship-only cards for today and skips the zero-work filter', () => {
     assert.match(html, /shipOnlyCards\(/);
     assert.match(html, /if \(d\.shipOnly\) return true;/);
     assert.match(html, /d\.shipOnly\)\s+bucket = 'ship-only'/);
     assert.match(html, /section_shipping/);
     assert.match(html, /priorCompletions\(productionState, dateStr, doneKey\)/);
+  });
+
+  it('marks a whole order packed and keeps scans off the batch row', () => {
+    assert.match(html, /ordersOnBakeDay\(/);
+    assert.match(html, /action: 'bfp_done'/);
+    const batch = html.slice(
+      html.indexOf('function renderStaffBatchRow'),
+      html.indexOf('function renderCheeseStaffRow'),
+    );
+    assert.equal(batch.includes('data-ingredient'), false);
+    assert.equal(batch.includes('barcode'), false);
+    const staff = html.slice(
+      html.indexOf('function renderStaffDay'),
+      html.indexOf('function renderWorkerDayView'),
+    );
+    assert.equal(staff.includes('renderDipsSection'), false);
+    assert.match(staff, /renderDayScan/);
+    assert.match(staff, /renderStaffCleaning/);
+    assert.equal(html.includes('Qué toca esta semana'), false);
   });
 });
