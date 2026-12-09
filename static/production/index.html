@@ -1114,6 +1114,7 @@
     }
     .pin-keypad button:hover { background: #3a3a3a; border-color: var(--red); }
     .pin-keypad button.pin-key-sub { font: 700 12px 'Manrope', sans-serif; color: #999; }
+    .pin-keypad button.pin-key-go { grid-column: 1 / -1; width: 100%; height: 48px; border-radius: 24px; }
     .pin-gate.pin-shake .pin-dots { animation: pin-shake 0.35s; }
     @keyframes pin-shake {
       0%, 100% { transform: translateX(0); }
@@ -1131,8 +1132,9 @@
 <div class="pin-gate" id="pin-gate">
   <div class="pin-gate-logo">🥨</div>
   <div class="pin-gate-title">Dangerous Pretzel Co.</div>
-  <div class="pin-gate-sub" id="pin-gate-sub">Enter your 4-digit code</div>
+  <div class="pin-gate-sub" id="pin-gate-sub">Enter your code, then press OK</div>
   <div class="pin-dots" id="pin-dots">
+    <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
     <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
   </div>
   <div class="pin-error" id="pin-error"></div>
@@ -1141,32 +1143,29 @@
     <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
     <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
     <button type="button" class="pin-key-sub" data-key="clr">CLR</button><button type="button" data-key="0">0</button><button type="button" class="pin-key-sub" data-key="del">⌫</button>
+    <button type="button" class="pin-key-sub pin-key-go" data-key="ok">OK</button>
   </div>
 </div>
 <script>
-  // Blocking, non-module — runs the instant the parser reaches it, before the
-  // deferred module script below even starts, so an already-unlocked device
-  // never flashes the PIN screen. A staff-hub session whose links include
-  // this view is the same kind of unlock. The module below is the real check;
-  // this only hides the gate when that check will also allow the page.
+  // Hides the gate only when an unexpired staff session already grants this
+  // view. The module below rechecks with the server. No local code list.
   try {
     const gate = document.getElementById('pin-gate');
-    if (sessionStorage.getItem('prod-pin-unlocked') === '1') {
-      gate.classList.add('pin-gate-hidden');
-    } else {
-      const session = JSON.parse(sessionStorage.getItem('dpc-unlock') || 'null');
-      const links = session && session.code && Array.isArray(session.links) ? session.links : null;
-      if (links) {
-        const role = (new URLSearchParams(window.location.search).get('role') || '').toLowerCase().trim();
-        const pageKey = {
-          shape: 'production:shape',
-          bfp: 'production:bfp',
-          dips: 'production:dips',
-          stock: 'production:stock',
-          foh: 'production:foh',
-        }[role] || 'production:manager';
-        if (links.includes(pageKey)) gate.classList.add('pin-gate-hidden');
-      }
+    const session = JSON.parse(sessionStorage.getItem('dpc-unlock') || 'null');
+    const exp = session && session.expiresAt ? Date.parse(session.expiresAt) : NaN;
+    const fresh = session && session.token && session.staffRef
+      && (!session.expiresAt || !Number.isFinite(exp) || exp > Date.now());
+    if (fresh) {
+      const role = (new URLSearchParams(window.location.search).get('role') || '').toLowerCase().trim();
+      const pageKey = {
+        shape: 'production:shape',
+        bfp: 'production:bfp',
+        dips: 'production:dips',
+        stock: 'production:stock',
+        foh: 'production:foh',
+      }[role] || 'production:manager';
+      const links = Array.isArray(session.links) ? session.links : [];
+      if (session.legacyProduction || links.includes(pageKey)) gate.classList.add('pin-gate-hidden');
     }
   } catch (_) {}
 </script>
@@ -1346,14 +1345,14 @@
 </div>
 
 <script type="module">
-  import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+  import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
   import { readCachedLog, writeCachedLog, startLoadWatch } from '../../scripts/log-cache.js?v=2026-11-23-staff';
   import { collectStockSnapshot, stockFieldValue } from '../../scripts/stock-count.js?v=2026-11-23-staff';
   import {
-    STAFF_LOG_PATH,
-    getSessionUnlock, setSessionUnlock,
-    productionAccessAllowed, productionPageKey, productionUnlockKind, resolveStaffDirectory,
-  } from '../../scripts/staff-access.js?v=2026-11-23-production-access';
+    getSessionUnlock, clearSessionUnlock,
+    productionAccessAllowed, productionPageKey,
+    loginWithStaffCode, refreshStaffSession, bindStaffKeypad,
+  } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
   import {
     BATCH_SIZES, CASE_SIZES, TRAY_SIZES, FOH_SKUS, BAKE_GROUPS,
     DOUGH_AGE_WARN_DAYS, DOUGH_AGE_FAIL_DAYS,
@@ -6480,141 +6479,83 @@
   }
 
   // ─── PIN GATE ─────────────────────────────────────────────────────────────
-  // Blocks the entire app — manager view and every ?role= tab alike, since
-  // they're all the same file — until the person is allowed in. Not a real
-  // security boundary (client-side), just a casual-access gate for shared
-  // kitchen tablets.
-  //
-  // Two ways in, and neither removes the other:
-  //   1. Staff-hub session (dpc-unlock) whose directory links include this
-  //      view — the same check the other tool pages make with requireAccess.
-  //      A shape-only grant still cannot open ?role=manager.
-  //   2. The historical keypad codes (LEGACY_PRODUCTION_PIN_CODES), which
-  //      unlock every view, including when the directory can't be reached.
-  //      That keeps everyone who can get in today able to get in. The
-  //      bootstrap manager code is in that list, so the bootstrap manager still works with the log down.
-  // A directory code does NOT set the legacy flag. That flag skips the
-  // per-view check, which would let a role grant open the manager calendar.
-  const PIN_SESSION_KEY = 'prod-pin-unlocked';
+  // Server check only. A cached session is refreshed on load. If the server
+  // can't be reached, an unexpired session that already grants this view is
+  // kept. There is no local code list.
   const productionViewKey = productionPageKey(userRole);
 
-  let staffDirectoryPromise = null;
-  function loadStaffDirectory() {
-    if (!staffDirectoryPromise) {
-      staffDirectoryPromise = fetchLog(STAFF_LOG_PATH)
-        .then((logs) => resolveStaffDirectory(logs))
-        .catch((err) => {
-          staffDirectoryPromise = null;
-          throw err;
-        });
-    }
-    return staffDirectoryPromise;
+  function sessionAllowsProduction(session) {
+    return !!(session && productionAccessAllowed({
+      legacyProduction: session.legacyProduction,
+      links: session.links,
+      pageKey: productionViewKey,
+    }));
   }
 
   function waitForPinUnlock() {
     const gate = document.getElementById('pin-gate');
     const hideGate = () => gate.classList.add('pin-gate-hidden');
+    const errorEl = document.getElementById('pin-error');
+    const subEl = document.getElementById('pin-gate-sub');
+    subEl.textContent = appLang === 'es'
+      ? 'Ingresa tu código y presiona OK'
+      : 'Enter your code, then press OK';
 
-    let alreadyUnlocked = false;
-    try { alreadyUnlocked = sessionStorage.getItem(PIN_SESSION_KEY) === '1'; } catch (_) {}
-    if (alreadyUnlocked) { hideGate(); return Promise.resolve(); }
-
-    const session = getSessionUnlock();
-    if (session && productionAccessAllowed({
-      code: session.code, links: session.links, pageKey: productionViewKey,
-    })) {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
       hideGate();
-      return Promise.resolve();
+    };
+
+    const unlockPromise = new Promise((resolve) => {
+      bindStaffKeypad(gate, {
+        lang: appLang === 'es' ? 'es' : 'en',
+        onSubmit: async (attempt) => {
+          if (settled) return true;
+          try {
+            const session = await loginWithStaffCode(attempt, { lang: appLang === 'es' ? 'es' : 'en' });
+            if (!sessionAllowsProduction(session)) {
+              errorEl.textContent = appLang === 'es'
+                ? 'Este código no abre esta página.'
+                : "This code doesn't open this page.";
+              return false;
+            }
+            finish();
+            resolve();
+            return true;
+          } catch (err) {
+            errorEl.textContent = err.message || (appLang === 'es'
+              ? 'No se pudo conectar. Inténtalo de nuevo.'
+              : "Can't reach sign-in. Try again.");
+            return false;
+          }
+        },
+      });
+    });
+
+    const cached = getSessionUnlock();
+    if (!sessionAllowsProduction(cached)) {
+      gate.classList.remove('pin-gate-hidden');
+      return unlockPromise;
     }
 
-    return new Promise((resolve) => {
-      let entered = '';
-      let settled = false;
-      const dots     = [...gate.querySelectorAll('.pin-dot')];
-      const errorEl  = document.getElementById('pin-error');
-      const subEl    = document.getElementById('pin-gate-sub');
-
-      const updateDots = () => dots.forEach((d, i) => d.classList.toggle('filled', i < entered.length));
-
-      const reject = (message) => {
-        errorEl.textContent = message;
-        gate.classList.add('pin-shake');
-        setTimeout(() => {
-          gate.classList.remove('pin-shake');
-          entered = '';
-          updateDots();
-        }, 350);
-      };
-
-      const finish = (saveLegacyFlag) => {
-        if (settled) return;
-        settled = true;
-        if (saveLegacyFlag) {
-          try { sessionStorage.setItem(PIN_SESSION_KEY, '1'); } catch (_) {}
-        }
-        hideGate();
-        resolve();
-      };
-
-      const tryUnlock = () => {
-        if (settled) return;
-        const attempt = entered;
-        // Legacy codes are checked before any directory fetch so a log
-        // outage cannot lock out the people who get in today, and so their
-        // grants are not narrowed to whatever the directory currently says.
-        if (productionUnlockKind(attempt, null, productionViewKey) === 'legacy') {
-          finish(true);
-          return;
-        }
-        loadStaffDirectory().then((directory) => {
-          if (settled || attempt !== entered) return;
-          const entry = directory[attempt];
-          if (productionUnlockKind(attempt, entry, productionViewKey) === 'directory') {
-            setSessionUnlock({
-              code: attempt,
-              name: entry.name,
-              isManager: entry.isManager,
-              links: entry.links,
-              levels: entry.levels || {},
-              ts: Date.now(),
-            });
-            finish(false);
-            return;
-          }
-          reject(appLang === 'es' ? 'Código incorrecto' : 'Incorrect code');
-        }).catch(() => {
-          if (settled || attempt !== entered) return;
-          reject(appLang === 'es' ? 'No se pudo verificar — intenta de nuevo' : 'Couldn\'t verify — try again');
-        });
-      };
-
-      subEl.textContent = appLang === 'es' ? 'Ingresa tu código de 4 dígitos' : 'Enter your 4-digit code';
-
-      document.getElementById('pin-keypad').addEventListener('click', (e) => {
-        const btn = e.target.closest('button[data-key]');
-        if (!btn) return;
-        const key = btn.dataset.key;
-        errorEl.textContent = '';
-        if (key === 'clr') entered = '';
-        else if (key === 'del') entered = entered.slice(0, -1);
-        else if (entered.length < 4) entered += key;
-        updateDots();
-        if (entered.length === 4) setTimeout(tryUnlock, 100);
-      });
-
-      // Physical keyboard support (desktop testing / a device with a keyboard attached)
-      document.addEventListener('keydown', (e) => {
-        if (gate.classList.contains('pin-gate-hidden')) return;
-        if (/^[0-9]$/.test(e.key) && entered.length < 4) {
-          entered += e.key;
-          errorEl.textContent = '';
-          updateDots();
-          if (entered.length === 4) setTimeout(tryUnlock, 100);
-        } else if (e.key === 'Backspace') {
-          entered = entered.slice(0, -1);
-          updateDots();
-        }
-      });
+    return refreshStaffSession({ lang: appLang === 'es' ? 'es' : 'en' }).then((session) => {
+      if (!sessionAllowsProduction(session)) {
+        gate.classList.remove('pin-gate-hidden');
+        return unlockPromise;
+      }
+      finish();
+      return undefined;
+    }).catch((err) => {
+      if (err.kind === 'unreachable') {
+        finish();
+        return undefined;
+      }
+      clearSessionUnlock();
+      gate.classList.remove('pin-gate-hidden');
+      errorEl.textContent = err.message || '';
+      return unlockPromise;
     });
   }
 

@@ -886,11 +886,11 @@ textarea{resize:vertical;min-height:70px}
 
 
 <script type="module">
-import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
 import {
   requireAccess, resolveStaffDirectory, clearSessionUnlock,
   STAFF_LOG_PATH, HUB_URL,
-} from '../../scripts/staff-access.js';
+} from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
 import { resolveDeliveries, normalizeCustomerName } from '../../scripts/inventory.js';
 import {
   resolveCommissionsConfig, pricingKey, resolveTierPct, collectCustomerNames, priceableSkusFor,
@@ -918,9 +918,9 @@ const REP_COLORS = [
   { bg:'#fee2e2', color:'#991b1b' },
 ];
 
-// Reps are whichever PIN codes the hub's manager page has granted
-// sales-crm access to — resolved once at boot from the shared staff
-// directory (see loadStaffDirectory). No CRM-specific rep registry anymore.
+// Reps are staff records the hub's manager page has granted sales-crm
+// access to — resolved once at boot from the shared staff directory
+// (see loadStaffDirectory). No CRM-specific rep registry anymore.
 let staffDirectory = {};
 
 function getReps() {
@@ -930,7 +930,7 @@ function getReps() {
 }
 
 // True only for a repId that actually resolves to something today — 'admin'
-// or a PIN code currently granted sales-crm access. Pre-migration accounts
+// or a staff ref currently granted sales-crm access. Pre-migration accounts
 // still carry the old 'rep1'/'rep2' ids, which match neither.
 function isKnownRepId(repId) {
   return repId === 'admin' || getReps().some((r) => r.id === repId);
@@ -942,7 +942,7 @@ function getRepLabel(repId) {
   if (known) return known;
   // Stale pre-migration id (e.g. 'rep1') — say so plainly instead of
   // silently showing something else, so it's obvious this account still
-  // needs reassigning to a real PIN-code rep.
+  // needs reassigning to a current staff record.
   return `${repId} (unmapped)`;
 }
 
@@ -959,7 +959,7 @@ let currentView = 'dashboard';
 let currentAccountId = null;
 let currentDetailTab = 'overview';
 let currentReportTab = 'revenue';
-let currentRepId = null; // a PIN code, or 'admin' for a hub-manager session
+let currentRepId = null; // staff ref, or 'admin' for a manager session
 let acctViewMode = 'mine'; // 'mine' | 'all'
 let pricingConfig = {
   repByCustomer: {}, pricingByCustomerSku: {}, tiersBySku: {}, connectedSkuByItem: {}, repHiddenSkus: {},
@@ -3750,7 +3750,7 @@ async function init() {
   // migrated tool. Resolves only once this code is actually granted
   // sales-crm access.
   const session = await requireAccess('sales-crm');
-  currentRepId = session.isManager ? 'admin' : session.code;
+  currentRepId = session.isManager ? 'admin' : session.staffRef;
   await Promise.all([loadStaffDirectory(), loadData()]);
   populateSegmentDropdowns();
   showApp();

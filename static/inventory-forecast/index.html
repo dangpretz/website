@@ -259,7 +259,8 @@
   </div>
 
   <script type="module">
-    import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=dpclog';
+    import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
+    import { requireAccess } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
     import { resolveIngredients } from '../../scripts/ingredient-catalog.js?v=2026-11-23-no-bourbon';
     import { resolveRecipes, computeRecipeUsage, computeIngredientStock } from '../../scripts/inventory.js?v=dpclog';
 
@@ -433,6 +434,7 @@
 
     // ── Load all data ─────────────────────────────────────────────────────────
     async function loadAll() {
+      await requireAccess('inventory-forecast');
       const statusEl = document.getElementById('table-status');
       const wrapEl   = document.getElementById('forecast-table-wrap');
       statusEl.className = 'table-status';

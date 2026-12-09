@@ -218,7 +218,8 @@
   </div>
 
   <script type="module">
-    import { fetchLog } from '../../scripts/sheet-logger.js?v=dpclog';
+    import { fetchLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
+    import { requireAccess } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
 
     const LOG_PATH = '/dangpretz/delivery-planner';
 
@@ -387,6 +388,7 @@
 
     // --- Init ---
     async function init() {
+      await requireAccess('barcode-lookup');
       setStatus('loading', 'Loading delivery records…');
       try {
         const logs = await fetchLog(LOG_PATH);
