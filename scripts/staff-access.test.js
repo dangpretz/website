@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 /* eslint-disable import/no-unresolved */
-import { appendLog, fetchLog } from './sheet-logger.js?v=2026-12-09-staff-auth';
+import { appendLog, fetchLog } from './sheet-logger.js?v=2026-12-09-pin-length';
 import {
   ACCESS_EDIT,
   getSessionUnlock,
@@ -17,7 +17,7 @@ import {
   setSessionUnlock,
   STAFF_AUTH_PATH,
   STAFF_TOKEN_HEADER,
-} from './staff-access.js?v=2026-12-09-staff-auth';
+} from './staff-access.js?v=2026-12-09-pin-length';
 /* eslint-enable import/no-unresolved */
 
 // These tests are pure. They must not call the live dpc-log worker.
