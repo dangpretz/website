@@ -8,6 +8,7 @@ import {
   isWeeklyTask,
   resolveBohCompletions,
   shouldSurfaceClosing,
+  taskLabel,
   tasksForTeam,
   weekdayOf,
   weeklyOutlook,
@@ -80,6 +81,9 @@ describe('tasksForTeam', () => {
     assert.ok(BOH_TASKS.every((task) => task.when === 'closing'));
     const bathrooms = BOH_TASKS.find((task) => task.id === 'clean-bathrooms');
     assert.match(bathrooms.es, /repón papel, jabón y toallas, y trapea el piso/);
+    assert.equal(taskLabel(bathrooms, 'es'), 'Baños: limpiar, reponer, trapear');
+    assert.equal(taskLabel(BOH_TASKS.find((task) => task.id === 'wipe-surfaces'), 'es'), 'Limpiar superficies');
+    assert.equal(taskLabel(BOH_TASKS.find((task) => task.id === 'mop-floors'), 'es'), 'Trapear cocina');
     assert.equal(isWeeklyTask(bathrooms), true);
     assert.equal(isWeeklyTask(BOH_TASKS.find((task) => task.id === 'sweep-floors')), false);
     assert.equal(isWeeklyTask(BOH_TASKS.find((task) => task.id === 'mop-floors')), true);

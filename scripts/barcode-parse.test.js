@@ -81,6 +81,18 @@ describe('lot code and trace', () => {
     assert.equal(rows[0].customers[0].customer, 'Delta Center');
     assert.equal(rows[0].customers[0].shipDate, '2026-12-11');
   });
+
+  it('matches a box that stored two dough lots, oldest first', () => {
+    const rows = traceIngredient({
+      query: 'flour',
+      scans: [{ date: '2026-12-08', barcode: '1', ingredientName: 'Flour' }],
+      packs: [{
+        lot: '261208,261209', deliveryId: 'd1', sku: '21oz mammoth pretzel', packed: 'true',
+      }],
+      deliveries: [{ deliveryId: 'd1', customer: 'Delta Center', date: '2026-12-11' }],
+    });
+    assert.equal(rows[0].customers[0].customer, 'Delta Center');
+  });
 });
 
 describe('acceptScan', () => {

@@ -173,6 +173,38 @@ function daysFor(task, team) {
   return [];
 }
 
+const SHORT_LABELS = {
+  'cleanup-area': { es: 'Limpiar área', en: 'Clean the area' },
+  'wipe-surfaces': { es: 'Limpiar superficies', en: 'Wipe surfaces' },
+  'sweep-floors': { es: 'Barrer', en: 'Sweep' },
+  'wash-dishes': { es: 'Lavar trastes', en: 'Wash dishes' },
+  'fridge-product': { es: 'Guardar producto con fecha', en: 'Date and store' },
+  'trash-recycling': { es: 'Sacar basura', en: 'Take out trash' },
+  'sanitize-sinks': { es: 'Sanitizar lavabos', en: 'Sanitize sinks' },
+  'mop-floors': { es: 'Trapear cocina', en: 'Mop the kitchen' },
+  'pull-tables': { es: 'Mover mesas', en: 'Move the tables' },
+  'roll-fridges': { es: 'Mover refri', en: 'Move the fridges' },
+  'organize-ingredients': { es: 'Organizar refri', en: 'Organize the fridge' },
+  'clean-bathrooms': { es: 'Baños: limpiar, reponer, trapear', en: 'Clean the bathrooms' },
+  'clean-line': { es: 'Limpiar línea', en: 'Clean the line' },
+  'clean-fridge-insides': { es: 'Limpiar refri', en: 'Clean the fridges' },
+  'clean-ovens': { es: 'Limpiar hornos', en: 'Clean the ovens' },
+  'clean-mixer': { es: 'Limpiar batidora', en: 'Clean the mixer' },
+  'restock-packaging': { es: 'Reponer empaque', en: 'Restock packaging' },
+};
+
+export function taskLabel(task, lang) {
+  const short = task && SHORT_LABELS[task.id];
+  if (short) return lang === 'en' ? short.en : short.es;
+  if (!task) return '';
+  return lang === 'en' ? task.en : task.es;
+}
+
+export function taskDetail(task, lang) {
+  if (!task) return '';
+  return lang === 'en' ? task.en : task.es;
+}
+
 export function tasksForTeam(dateStr, team, tasks = BOH_TASKS) {
   const weekday = weekdayOf(dateStr);
   return (tasks || []).filter((task) => {

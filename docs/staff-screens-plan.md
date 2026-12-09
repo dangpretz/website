@@ -1,6 +1,6 @@
 # Staff screens — plan
 
-Plan only. The dough and bake phones stay as they are until Drew answers the questions at the end. Planning math does not change: dough is still scheduled 2–7 days before delivery, bake 1–3 days before.
+Drew approved this plan. The phones are built to match it. Planning math does not change: dough is still scheduled 2–7 days before delivery, bake 1–3 days before.
 
 ## 1. Who uses it
 
@@ -20,7 +20,7 @@ Bake. They open Horno. The top is how many pretzels of each kind to bake today. 
 
 Dough phone:
 
-- Today’s batches, one row per pretzel
+- Today’s batches, one row per pretzel, plus cheese dip on its own row
 - Log one finished batch
 - Scan today’s ingredients with the phone camera, in its own section
 - Today’s cleaning
@@ -33,7 +33,7 @@ Bake phone:
 - One line for the whole order section: write the customer and the due date on each box
 - Today’s cleaning
 
-Left off both staff phones: customer names and due dates on the dough list, trays, Hornear / Congelar / Empacar steps, the weekly “what’s coming” cleaning list, inventory counts, dips on the bake phone, a second language under every line, and any scan box on a pretzel row.
+Left off both staff phones: customer names and due dates on the dough list, trays, Hornear / Congelar / Empacar steps, the weekly “what’s coming” cleaning list, inventory counts, dips on the bake phone, hot ranch, sweet cream, and house mustard, a second language under every line, and any scan box on a pretzel or dip row. Cheese dip stays on the dough phone.
 
 ## 4. Screens
 
@@ -46,6 +46,8 @@ Hoy
 21oz mammoth                          3 de 9 tandas
 [ Terminé una tanda ]
                                               ···
+Salsa de queso                        0 de 1 tandas
+[ Terminé una tanda ]
 
 Ingredientes de hoy
 lote 261209
@@ -109,7 +111,7 @@ Dough button. Each press adds one batch to the production log (`shape_done`), th
 
 Order button. The pack log is one row per box: order, product, box number, packed yes or no. The newest row wins. Pedido listo writes packed for every box on that order and puts the dough lot on those rows. Deshacer writes not packed for the same boxes. A recall can go from an ingredient, to the days it was scanned, to the orders whose boxes were marked done.
 
-Inventory does not move when a box is marked packed. A bake record (`bfp_done`) takes pretzels out of dough, oldest dough first, and puts them in the freezer. A shipped delivery takes them out of the freezer. The proposal is that Pedido listo also writes that bake record for the pretzels on the order, so the freezer count still updates. Question 3 is about the days they bake and pack at different times.
+A bake record (`bfp_done`) takes pretzels out of dough, oldest dough first, and puts them in the freezer. A shipped delivery takes them out of the freezer. Pedido listo writes that bake record for every pretzel on the order, then undo writes the same amount back. Pack rows alone do not move inventory.
 
 Lot on the pack row. Store the oldest dough still in the queue for that pretzel, because that is the dough inventory uses first. If the order draws two dough days, store both lots, oldest first. We do not know which box got which day. The handwritten customer and date are a reminder. The order already has the customer, the date, and the order id.
 
@@ -122,10 +124,10 @@ We do not have:
 - A tray count, once the tray buttons are gone.
 - Box numbers for items that were never given a case size and a case count. Those can be marked done as one line. The per-box log has nothing to attach to.
 
-## 7. Questions
+## 7. Answers
 
-1. On the bake phone, is “today” the day they bake and pack (an order that ships Friday can show on Wednesday), or only orders that leave today?
-2. Is an order all or nothing? The button marks every box. There is no “3 of 8 boxes.”
-3. Should Pedido listo also mean “these pretzels are baked and in the freezer”? One button cannot separate a morning bake from an afternoon pack, or extra pretzels baked for the freezer.
-4. If an order uses dough from two days, is storing both lot days enough?
-5. Cheese dip is not on this dough phone. It stays on the FOH dips screen. Should it come back here? And who, besides Marvin on Saturday, should open the bake phone?
+1. “Today” on the bake phone is the day the planner schedules them to bake and pack. An order that ships Friday can show on Wednesday. It is not limited to orders that leave today.
+2. An order is all or nothing. Pedido listo marks every box packed. There is no “3 of 8 boxes.”
+3. Pedido listo also writes the bake record for that order’s pretzels, so the freezer count updates. Undo reverses it. One button does not separate a morning bake from an afternoon pack.
+4. Both dough-lot days are stored, oldest first. A recall finds the order from either day. Which box got which day is still unknown.
+5. Cheese dip stays on the dough phone, as a normal row with a batch count and Terminé una tanda. Hot ranch, sweet cream, and house mustard stay off. No dips on the bake phone. Anyone who already has the bake role opens that phone. Who can open which phone did not change.

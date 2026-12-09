@@ -30,8 +30,10 @@ export function traceIngredient({
     const lot = lotCodeFromDate(date);
     const seen = new Set();
     const customers = [];
-    const boxes = (packs || []).filter((row) => row.lot === lot
-      && row.packed !== false && row.packed !== 'false');
+    const boxes = (packs || []).filter((row) => {
+      const lots = String(row.lot || '').split(',').map((part) => part.trim());
+      return lots.includes(lot) && row.packed !== false && row.packed !== 'false';
+    });
     boxes.forEach((box) => {
       const key = `${box.deliveryId || ''}|${box.sku || ''}`;
       if (seen.has(key)) return;
