@@ -390,11 +390,23 @@
 
   <script type="module">
     import { appendLog, fetchLog } from '../../scripts/sheet-logger.js?v=2026-12-09-staff-auth';
-    import { requireAccess, getSessionUnlock } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
+    import {
+      requireAccess, getSessionUnlock, STAFF_LOG_PATH, resolveStaffDirectory,
+    } from '../../scripts/staff-access.js?v=2026-12-09-staff-auth';
     import { INGREDIENT_CATALOG, resolveIngredients } from '../../scripts/ingredient-catalog.js?v=2026-11-23-no-bourbon';
 
     const LOG_PATH = '/dangpretz/receiving';
     let staffRef = (getSessionUnlock() || {}).staffRef || '';
+    let staffDirectory = {};
+
+    function receivedByName(ref) {
+      const session = getSessionUnlock();
+      const fromSession = session && ref && session.staffRef === ref ? session.name : '';
+      const entry = ref && staffDirectory[ref];
+      const name = String(fromSession || (entry && entry.name) || '').trim();
+      if (!name || name === '(unassigned)' || /^[0-9]{4,8}$/.test(name)) return 'Staff';
+      return name;
+    }
     const TEMP_THRESHOLD = 42;
 
 
@@ -604,7 +616,11 @@
 
     async function loadHistory() {
       try {
-        const logs = await fetchLog(LOG_PATH);
+        const [logs, staffLogs] = await Promise.all([
+          fetchLog(LOG_PATH),
+          fetchLog(STAFF_LOG_PATH),
+        ]);
+        staffDirectory = resolveStaffDirectory(Array.isArray(staffLogs) ? staffLogs : []);
         buildSessions(Array.isArray(logs) ? logs : []);
         historyStatus.hidden = true;
         applyFilters();
@@ -716,13 +732,13 @@
 
         return `<div class="session-card">
           <div class="session-summary">
-            <div class="session-info"><div class="session-date">${escapeHtml(dateLabel)}</div><div class="session-meta">Code ${escapeHtml(s.enteredCode || '—')}</div></div>
+            <div class="session-info"><div class="session-date">${escapeHtml(dateLabel)}</div><div class="session-meta">${escapeHtml(receivedByName(s.enteredCode))}</div></div>
             <div class="session-badges"><span class="badge badge-supplier">${escapeHtml(supplierLabel)}</span>${hasFail ? '<span class="badge badge-fail">Temp Fail</span>' : ''}${hasUnknown ? '<span class="badge badge-fail" style="background:#4a3a1a;color:#e0a030">Unidentified</span>' : ''}</div>
             <span class="item-count-badge">${count} item${count !== 1 ? 's' : ''}</span>
             <span class="expand-icon">&#8964;</span>
           </div>
           <div class="session-body">
-            <div class="session-body-meta"><strong>Supplier:</strong> ${escapeHtml(supplierLabel)} &nbsp;·&nbsp; <strong>Code:</strong> ${escapeHtml(s.enteredCode || '—')} &nbsp;·&nbsp; <strong>Date:</strong> ${escapeHtml(s.date || '—')}</div>
+            <div class="session-body-meta"><strong>Supplier:</strong> ${escapeHtml(supplierLabel)} &nbsp;·&nbsp; <strong>Received by:</strong> ${escapeHtml(receivedByName(s.enteredCode))} &nbsp;·&nbsp; <strong>Date:</strong> ${escapeHtml(s.date || '—')}</div>
             ${itemsHtml}
           </div>
         </div>`;

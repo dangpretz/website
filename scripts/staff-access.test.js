@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { appendLog, fetchLog } from './sheet-logger.js';
+/* eslint-disable import/no-unresolved */
+import { appendLog, fetchLog } from './sheet-logger.js?v=2026-12-09-staff-auth';
 import {
   ACCESS_EDIT,
   getSessionUnlock,
@@ -16,7 +17,8 @@ import {
   setSessionUnlock,
   STAFF_AUTH_PATH,
   STAFF_TOKEN_HEADER,
-} from './staff-access.js';
+} from './staff-access.js?v=2026-12-09-staff-auth';
+/* eslint-enable import/no-unresolved */
 
 // These tests are pure. They must not call the live dpc-log worker.
 global.fetch = () => {
@@ -232,6 +234,55 @@ describe('log requests', () => {
     const params = new URL(seen[1].url).searchParams;
     assert.equal(params.get('updatedBy'), STAFF_REF);
     assert.equal(params.get('code'), null);
+  });
+
+  it('returns a staff hub page to the keypad on 401 with no token', async () => {
+    installStorage();
+    const redirects = [];
+    global.window = {
+      location: {
+        pathname: '/static/inventory/index.html',
+        search: '',
+        hash: '',
+        replace: (url) => { redirects.push(String(url)); },
+      },
+    };
+    global.fetch = async () => ({
+      ok: false,
+      status: 401,
+      text: async () => '{"error":"unauthorized"}',
+    });
+    try {
+      await assert.rejects(() => fetchLog('/dangpretz/inventory'), /Sign in again/);
+      assert.equal(redirects.length, 1);
+      assert.match(redirects[0], /^\/static\/index\.html\?return=/);
+    } finally {
+      delete global.window;
+    }
+  });
+
+  it('leaves a public page on a generic error when 401 has no token', async () => {
+    installStorage();
+    const redirects = [];
+    global.window = {
+      location: {
+        pathname: '/widgets/suggestions/suggestions.html',
+        search: '',
+        hash: '',
+        replace: (url) => { redirects.push(String(url)); },
+      },
+    };
+    global.fetch = async () => ({
+      ok: false,
+      status: 401,
+      text: async () => '{"error":"unauthorized"}',
+    });
+    try {
+      await assert.rejects(() => fetchLog('/dangpretz/suggestions/box'), /HTTP 401/);
+      assert.equal(redirects.length, 0);
+    } finally {
+      delete global.window;
+    }
   });
 });
 

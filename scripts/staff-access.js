@@ -109,6 +109,15 @@ export function linkLabel(pageKey) {
   return entry ? entry.label : pageKey;
 }
 
+// True on the hub and every tool page that gates on a staff session.
+// Public pages that also call the log are not included.
+export function isStaffHubPage() {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const path = window.location.pathname || '';
+  if (path === HUB_URL) return true;
+  return LINK_CATALOG.some((link) => path === String(link.url || '').split('?')[0]);
+}
+
 export const ACCESS_EDIT = 'edit';
 export const ACCESS_VIEW = 'view';
 

@@ -2,12 +2,17 @@
 // Never put a write token or a staff code in this public file. Browser
 // callers authenticate the person with the session token from staff-auth,
 // sent as X-Staff-Token. There is no client-side code list to fall back on.
+// Same versioned URL the pages use, so a browser cannot pair this logger
+// with a stale cached copy of staff-access.js (max-age=7200).
+/* eslint-disable import/no-unresolved */
 import {
   clearSessionUnlock,
   getSessionUnlock,
+  isStaffHubPage,
   redirectToHub,
   STAFF_TOKEN_HEADER,
-} from './staff-access.js';
+} from './staff-access.js?v=2026-12-09-staff-auth';
+/* eslint-enable import/no-unresolved */
 
 const SHEET_LOGGER = 'https://dpc-log.drew-f39.workers.dev';
 
@@ -36,13 +41,15 @@ async function readErrorBody(response) {
 }
 
 function authFailure(response, body, sentStaffToken) {
-  if (!sentStaffToken) return null;
   const error = body && (body.error || body.reason);
-  if (response.status === 401) {
+  // A Staff Hub page should return to the keypad on 401 even when this
+  // request did not carry a token. Public pages keep a generic error.
+  if (response.status === 401 && (sentStaffToken || isStaffHubPage())) {
     clearSessionUnlock();
     redirectToHub();
     return new Error('Sign in again.');
   }
+  if (!sentStaffToken) return null;
   if (response.status === 403) {
     return new Error('A manager has to do that.');
   }
