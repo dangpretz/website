@@ -20,13 +20,15 @@
 // ║                                                                          ║
 // ║ INVENTORY LEDGER (events after snapshot timestamp)                       ║
 // ║   shape_done +N      → cf += N×bs (also pushed to dough age queue)       ║
-// ║   bfp_done   +N      → cf -= N×bs (cap 0, FIFO from oldest)              ║
-// ║                      → fr += N×bs                                        ║
+// ║   bfp_done   +N      → up to the ship-out tab, moves nothing             ║
+// ║                      → the rest: cf -= N×bs (cap 0, FIFO oldest)         ║
+// ║                      → fr += that rest                                   ║
 // ║   foh_transfer +N    → cf -= N×ts (cap 0, FIFO oldest first; NO fr)      ║
-// ║                        (FOH moving sheets from wholesale walk-in to the  ║
-// ║                        in-store speed rack — leaves the wholesale       ║
-// ║                        accounting world entirely.)                       ║
-// ║   confirmed delivery → fr -= delivery qty (cap 0)                        ║
+// ║                        then frozen. Unchanged.                           ║
+// ║   confirmed delivery → pretzels: frozen, then cold-ferment dough         ║
+// ║                        dips: on hand, then the made bucket (cf)          ║
+// ║                        shape-only (catering, FOH Placeholder): unchanged ║
+// ║                        never below 0                                     ║
 // ║                                                                          ║
 // ║ COVERAGE ATTRIBUTION                                                     ║
 // ║   For each SKU, walk active deliveries by date. Draw down effective      ║
@@ -1084,7 +1086,7 @@ export function resolveProductionLogs(logs) {
     if (!state[date]) state[date] = {};
     const s = state[date];
 
-    if (action === 'inventory') {
+    if (action === 'inventory' || action === 'weekly_count') {
       // Per-SKU merge into the day's state. Multiple inventory rows on the
       // same date (e.g. Stock-tab Save All in the morning, then a per-dip
       // saveDipOnHand at noon) each update only their own SKUs without
@@ -1261,14 +1263,113 @@ export function getLatestInventory(productionState) {
 // backstop against a backfill double-applying. Parallels RECIPE_USAGE_SINCE.
 export const FOH_SALES_SINCE = '2026-09-11';
 
+function canonicalSkuKey(raw, skuAliases) {
+  const key = String(raw || '').trim();
+  if (!key) return '';
+  return (skuAliases && skuAliases[key]) || key;
+}
+
+function isDipSkuKey(sku) {
+  const key = String(sku || '');
+  return !!DIP_CONFIG[key] || isDiscontinuedDipSku(key) || /dip/i.test(key);
+}
+
+function parseSnapshotList(row) {
+  try {
+    const snaps = JSON.parse((row && row.snapshots) || '[]');
+    return Array.isArray(snaps) ? snaps : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+// One row per SKU. A later count that repeats the same dough number keeps
+// the earlier age. A changed number, or a first count, dates the dough then.
+function buildCountBaselines(productionLogs, skuAliases) {
+  const rows = (productionLogs || [])
+    .filter((row) => row && (row.action === 'inventory' || row.action === 'weekly_count'))
+    .slice()
+    .sort((a, b) => String(a.timeStamp || '').localeCompare(String(b.timeStamp || '')));
+  const bySku = {};
+  rows.forEach((row) => {
+    const ts = row.timeStamp || '';
+    const date = row.date || (ts ? String(ts).slice(0, 10) : '');
+    parseSnapshotList(row).forEach((sn) => {
+      const key = canonicalSkuKey(sn && sn.sku, skuAliases);
+      if (!key) return;
+      const cf = Math.round(Number(sn.coldFerment) || 0);
+      const fr = Math.round(Number(sn.frozen) || 0);
+      const oh = Math.round(Number(sn.onHand) || 0);
+      const prev = bySku[key];
+      const sameDough = !!(prev && prev.coldFerment === cf);
+      bySku[key] = {
+        coldFerment: cf,
+        frozen: fr,
+        onHand: oh,
+        countTs: ts,
+        countDate: date,
+        ageTs: sameDough ? prev.ageTs : (ts || new Date(0).toISOString()),
+      };
+    });
+  });
+  return bySku;
+}
+
+function consumeDoughQueue(doughQueue, key, amount) {
+  if (!doughQueue[key]) doughQueue[key] = [];
+  let left = Math.max(0, amount);
+  while (left > 0 && doughQueue[key].length > 0) {
+    const oldest = doughQueue[key][0];
+    const take = Math.min(oldest.pretzels, left);
+    oldest.pretzels -= take;
+    left -= take;
+    if (oldest.pretzels <= 0) doughQueue[key].shift();
+  }
+}
+
+function restoreDoughQueue(doughQueue, key, amount, ts) {
+  if (!doughQueue[key]) doughQueue[key] = [];
+  if (amount > 0) doughQueue[key].unshift({ ts: ts || '', pretzels: amount });
+}
+
+function countedBefore(baselines, key, ts) {
+  const base = baselines[key];
+  if (!base || !base.countTs) return false;
+  return String(ts || '') <= base.countTs;
+}
+
+// Same include rule as before, but per item, so a one-SKU count does not
+// throw away every other item's logs. A count still clears that item's
+// ship-out tab: earlier ship-outs are not applied again.
+function deliveryApplies(delivery, base) {
+  if (!delivery || !['delivered', 'picked_up'].includes(delivery.status)) return false;
+  if (!base || !base.countTs) return true;
+  const { countDate = '', countTs } = base;
+  if (!delivery.date || !countDate) {
+    return !!(delivery._confirmedAt && delivery._confirmedAt > countTs);
+  }
+  if (delivery.date > countDate) return true;
+  if (delivery.date < countDate) return false;
+  return !!(delivery._confirmedAt && delivery._confirmedAt > countTs);
+}
+
+function takeBucket(map, key, remaining) {
+  const avail = Math.max(0, map[key] || 0);
+  const n = Math.min(avail, Math.max(0, remaining));
+  if (n > 0) map[key] = avail - n;
+  return n;
+}
+
 /**
  * SINGLE SOURCE OF TRUTH for inventory state. Returns the current effective
  * state plus the FIFO dough age queue, "since-snapshot" flow breakdown, and
  * aging-dough alerts.
  *
- * All numbers tagged with timestamps. Same-day events use timestamp comparison
- * (not date) so a mid-day count correctly excludes pre-count events while
- * crediting post-count ones.
+ * Counts are per item. A count that saves the same dough number keeps that
+ * dough's age. Ship-outs of pretzels take frozen first, then cold-ferment
+ * dough, and remember the dough portion so a later bake is not counted twice.
+ * Dip ship-outs take on-hand, then the bucket dip-made logs add to.
+ * Catering and FOH Placeholder orders stay on the old dough-first path.
  *
  * @param {Object} args
  * @param {Array}  args.productionLogs        Raw production rows.
@@ -1287,71 +1388,251 @@ export function getInventoryReport(args) {
     getTraySize: getTraySizeArg,
   } = args;
   const getTraySize = getTraySizeArg || ((sku) => TRAY_SIZES[sku] || 0);
+  const aliases = skuAliases || {};
+  const stateFallback = productionState || {};
+  const passedSnapshotTs = latestInventoryTs || '';
 
-  const inv = getLatestInventory(productionState);
-  const cf = { ...inv.coldFerment };
-  const fr = { ...inv.frozen };
-  const oh = { ...(inv.onHand || {}) };
-  const snapshotRaw = {
-    coldFerment: { ...inv.coldFerment },
-    frozen: { ...inv.frozen },
-    onHand: { ...(inv.onHand || {}) },
-  };
-  const latestInvDate = Object.keys(productionState)
-    .filter((ds) => Object.keys(productionState[ds].coldFerment || {}).length > 0
-                  || Object.keys(productionState[ds].frozen || {}).length > 0
-                  || Object.keys(productionState[ds].onHand || {}).length > 0)
-    .sort().pop() || null;
+  const baselines = buildCountBaselines(productionLogs, aliases);
+  if (Object.keys(baselines).length === 0) {
+    const inv = getLatestInventory(stateFallback);
+    const dates = Object.keys(stateFallback).filter((ds) => {
+      const bucket = stateFallback[ds] || {};
+      return Object.keys(bucket.coldFerment || {}).length > 0
+        || Object.keys(bucket.frozen || {}).length > 0
+        || Object.keys(bucket.onHand || {}).length > 0;
+    }).sort();
+    const countDate = dates.length ? dates[dates.length - 1] : '';
+    const names = new Set([
+      ...Object.keys(inv.coldFerment || {}),
+      ...Object.keys(inv.frozen || {}),
+      ...Object.keys(inv.onHand || {}),
+    ]);
+    names.forEach((sku) => {
+      baselines[sku] = {
+        coldFerment: Math.round(Number(inv.coldFerment?.[sku]) || 0),
+        frozen: Math.round(Number(inv.frozen?.[sku]) || 0),
+        onHand: Math.round(Number(inv.onHand?.[sku]) || 0),
+        countTs: passedSnapshotTs,
+        countDate,
+        ageTs: passedSnapshotTs || new Date(0).toISOString(),
+      };
+    });
+  }
 
-  // Seed dough queue with snapshot cf — conservative ts = snapshot timestamp.
+  const cf = {};
+  const fr = {};
+  const oh = {};
+  const snapshotRaw = { coldFerment: {}, frozen: {}, onHand: {} };
+  const perSku = {};
   const doughQueue = {};
-  const seedTs = latestInventoryTs || new Date(0).toISOString();
-  Object.entries(cf).forEach(([sku, p]) => {
-    doughQueue[sku] = p > 0 ? [{ ts: seedTs, pretzels: p }] : [];
+  let latestInvDate = null;
+  let latestTs = '';
+  Object.entries(baselines).forEach(([sku, base]) => {
+    cf[sku] = base.coldFerment;
+    fr[sku] = base.frozen;
+    oh[sku] = base.onHand;
+    snapshotRaw.coldFerment[sku] = base.coldFerment;
+    snapshotRaw.frozen[sku] = base.frozen;
+    snapshotRaw.onHand[sku] = base.onHand;
+    perSku[sku] = {
+      coldFerment: base.coldFerment,
+      frozen: base.frozen,
+      onHand: base.onHand,
+      date: base.countDate || '',
+      timestamp: base.countTs || '',
+      ageTs: base.ageTs || '',
+    };
+    const ageTs = base.ageTs || base.countTs || new Date(0).toISOString();
+    doughQueue[sku] = base.coldFerment > 0 ? [{ ts: ageTs, pretzels: base.coldFerment }] : [];
+    if (base.countDate && (!latestInvDate || base.countDate > latestInvDate)) latestInvDate = base.countDate;
+    if (base.countTs && base.countTs > latestTs) latestTs = base.countTs;
   });
 
   const flowShape = {};
   const flowBfp = {};
-  const flowFoh = {}; // sheets transferred to in-store speed rack
+  const flowFoh = {};
   const flowDelivered = {};
-  // Audit trail of BFP completions that attributed more pretzels than the
-  // cold-ferment inventory said existed. Surfaces snapshot inaccuracies
-  // before they silently warp the shape team's schedule.
   const bfpOverbakeEvents = [];
-  // Audit trail of FOH speed-rack pulls that exceeded cold-ferment + frozen
-  // combined. Like overbake: clamps at 0 but records the deficit so the
-  // manager can reconcile (typo on input vs. truly missing inventory).
   const fohOverPullEvents = [];
-  // Audit trail of FOH retail sales that exceeded the dough / completed-dip
-  // on hand. Clamps at 0; the deficit means the count was optimistic or the
-  // batch wasn't logged.
   const fohSaleShortfallEvents = [];
+  const credits = [];
+  const bakeStack = [];
+  const noStock = [];
+  const deductionExplanations = [];
 
-  // `foh_sale` rows are one-per-day snapshots from the worker cron; a re-run
-  // appends a fresh row for the same date. Keep only the latest timestamp per
-  // date so a replay doesn't double-deduct.
   const fohSaleLatestTsByDate = {};
   (productionLogs || []).forEach((row) => {
-    if (row.action !== 'foh_sale' || !row.date) return;
+    if (!row || row.action !== 'foh_sale' || !row.date) return;
     const ts = row.timeStamp || '';
     if (ts >= (fohSaleLatestTsByDate[row.date] || '')) fohSaleLatestTsByDate[row.date] = ts;
   });
 
-  // Walk events in TIMESTAMP order (defensive against out-of-order log writes)
-  const sortedLogs = [...(productionLogs || [])].sort(
-    (a, b) => (a.timeStamp || '').localeCompare(b.timeStamp || ''),
-  );
+  const events = [];
+  (productionLogs || []).forEach((row) => {
+    if (!row || !row.action) return;
+    if (row.action === 'shape_done' || row.action === 'bfp_done' || row.action === 'cheese_done'
+      || row.action === 'foh_transfer' || row.action === 'foh_sale') {
+      events.push(row);
+    }
+  });
+  (allDeliveries || []).forEach((delivery) => {
+    if (!delivery || !['delivered', 'picked_up'].includes(delivery.status)) {
+      if (delivery && ['delivered', 'picked_up', 'cancelled'].includes(delivery.status)) {
+        deductionExplanations.push({
+          deliveryId: delivery.deliveryId || '',
+          customer: delivery.customer || delivery.location || '?',
+          date: delivery.date || '',
+          status: delivery.status || 'scheduled',
+          confirmedAt: delivery._confirmedAt || '',
+          decision: 'skipped',
+          reason: `status="${delivery.status || 'scheduled'}" (not confirmed)`,
+          deleted: !!delivery._deleted,
+          items: [],
+        });
+      }
+      return;
+    }
+    const stamp = delivery._confirmedAt || (delivery.date ? `${delivery.date}T12:00:00.000Z` : '');
+    events.push({ action: '__delivery', timeStamp: stamp, delivery });
+  });
+  const eventRank = (action) => {
+    if (action === '__delivery') return 2;
+    if (action === 'bfp_done') return 1;
+    return 0;
+  };
+  events.sort((a, b) => {
+    const byTime = String(a.timeStamp || '').localeCompare(String(b.timeStamp || ''));
+    if (byTime !== 0) return byTime;
+    return eventRank(a.action) - eventRank(b.action);
+  });
 
-  sortedLogs.forEach((row) => {
+  const stampOf = (delivery) => delivery._confirmedAt
+    || (delivery.date ? `${delivery.date}T12:00:00.000Z` : '');
+
+  events.forEach((row) => {
     const ts = row.timeStamp || '';
-    if (latestInventoryTs && ts <= latestInventoryTs) return;
+    if (row.action === '__delivery') {
+      const { delivery } = row;
+      let items = [];
+      try { items = JSON.parse(delivery.lineItems || '[]'); } catch (err) { items = []; }
+      const cust = delivery.customer || delivery.location || '?';
+      const shapeOnly = !!delivery._shapeOnly;
+      const itemTrail = [];
+      let anyApplied = false;
+      let skipReason = '';
+      items.forEach(({ sku, quantity }) => {
+        const key = canonicalSkuKey(sku, aliases);
+        if (!key) return;
+        const qty = Number(quantity) || 0;
+        if (qty <= 0) return;
+        const base = baselines[key];
+        if (!deliveryApplies(delivery, base)) {
+          if (!skipReason) {
+            skipReason = base && base.countDate && delivery.date && delivery.date < base.countDate
+              ? `delivery date ${delivery.date} < count date ${base.countDate} (count already excludes)`
+              : `confirmedAt ${delivery._confirmedAt || '(none)'} ≤ count`;
+          }
+          itemTrail.push({
+            sku: key, qty, fromOh: 0, fromCf: 0, fromFr: 0, shortage: 0, applied: false,
+          });
+          return;
+        }
+        anyApplied = true;
+        const dip = isDipSkuKey(key);
+        let fromOh = 0;
+        let fromCf = 0;
+        let fromFr = 0;
+        let remaining = qty;
+        if (shapeOnly) {
+          fromOh = takeBucket(oh, key, remaining);
+          remaining -= fromOh;
+          fromCf = takeBucket(cf, key, remaining);
+          remaining -= fromCf;
+          consumeDoughQueue(doughQueue, key, fromCf);
+          fromFr = takeBucket(fr, key, remaining);
+          remaining -= fromFr;
+        } else if (dip) {
+          fromOh = takeBucket(oh, key, remaining);
+          remaining -= fromOh;
+          fromCf = takeBucket(cf, key, remaining);
+          remaining -= fromCf;
+          consumeDoughQueue(doughQueue, key, fromCf);
+          fromFr = takeBucket(fr, key, remaining);
+          remaining -= fromFr;
+          if (remaining > 0) {
+            noStock.push({
+              deliveryId: delivery.deliveryId || '',
+              customer: cust,
+              date: delivery.date || '',
+              sku: key,
+              shortage: remaining,
+              kind: 'dip',
+              confirmedAt: delivery._confirmedAt || stampOf(delivery),
+            });
+          }
+        } else {
+          fromFr = takeBucket(fr, key, remaining);
+          remaining -= fromFr;
+          fromCf = takeBucket(cf, key, remaining);
+          remaining -= fromCf;
+          consumeDoughQueue(doughQueue, key, fromCf);
+          if (fromCf > 0) {
+            credits.push({
+              deliveryId: delivery.deliveryId || '',
+              customer: cust,
+              date: delivery.date || '',
+              sku: key,
+              remaining: fromCf,
+              original: fromCf,
+              confirmedAt: delivery._confirmedAt || stampOf(delivery),
+            });
+          }
+          fromOh = takeBucket(oh, key, remaining);
+          remaining -= fromOh;
+          if (remaining > 0) {
+            noStock.push({
+              deliveryId: delivery.deliveryId || '',
+              customer: cust,
+              date: delivery.date || '',
+              sku: key,
+              shortage: remaining,
+              kind: 'pretzel',
+              confirmedAt: delivery._confirmedAt || stampOf(delivery),
+            });
+          }
+        }
+        if (!flowDelivered[key]) flowDelivered[key] = [];
+        flowDelivered[key].push({
+          customer: cust,
+          qty,
+          fulfilled: qty - remaining,
+          shortage: remaining,
+          confirmedAt: delivery._confirmedAt || '',
+        });
+        itemTrail.push({
+          sku: key, qty, fromOh, fromCf, fromFr, shortage: remaining, applied: true,
+        });
+      });
+      deductionExplanations.push({
+        deliveryId: delivery.deliveryId || '',
+        customer: cust,
+        date: delivery.date || '',
+        status: delivery.status || 'scheduled',
+        confirmedAt: delivery._confirmedAt || '',
+        decision: anyApplied ? 'deducted' : 'skipped',
+        reason: anyApplied ? 'confirmed after this item\'s count' : (skipReason || 'no countable lines'),
+        deleted: !!delivery._deleted,
+        items: itemTrail,
+      });
+      return;
+    }
 
     if (row.action === 'shape_done') {
-      let comps = []; try { comps = JSON.parse(row.completions || '[]'); } catch {}
+      let comps = [];
+      try { comps = JSON.parse(row.completions || '[]'); } catch (err) { comps = []; }
       comps.forEach((c) => {
-        let key = (c.sku || '').trim();
-        if (!key) return;
-        if (skuAliases[key]) key = skuAliases[key];
+        const key = canonicalSkuKey(c.sku, aliases);
+        if (!key || countedBefore(baselines, key, ts)) return;
         const bs = getBatchSize(key);
         if (!bs) return;
         const batches = Number(c.batches) || 0;
@@ -1372,60 +1653,98 @@ export function getInventoryReport(args) {
           }
         }
       });
-    } else if (row.action === 'bfp_done') {
-      let comps = []; try { comps = JSON.parse(row.completions || '[]'); } catch {}
+      return;
+    }
+
+    if (row.action === 'bfp_done') {
+      let comps = [];
+      try { comps = JSON.parse(row.completions || '[]'); } catch (err) { comps = []; }
       comps.forEach((c) => {
-        let key = (c.sku || '').trim();
-        if (!key) return;
-        if (skuAliases[key]) key = skuAliases[key];
+        const key = canonicalSkuKey(c.sku, aliases);
+        if (!key || countedBefore(baselines, key, ts)) return;
         const bs = getBatchSize(key);
         if (!bs) return;
         const batches = Number(c.batches) || 0;
         const p = batches * bs;
-        // Detect overbake: BFP attributed more pretzels than cold-ferment
-        // had available. The clamp at max(0, …) means the deficit gets
-        // silently swallowed, but the FULL bake still lands in frozen.
-        // That phantom frozen reduces shape demand on future deliveries
-        // (frozen also covers shape) — schedule mysteriously shrinks for
-        // the dough team. Surface it so the manager can fix the snapshot.
-        if (p > 0 && (cf[key] || 0) < p) {
-          bfpOverbakeEvents.push({
-            sku: key,
-            batches,
-            attributedPretzels: p,
-            availableBeforeBake: Math.max(0, cf[key] || 0),
-            phantomPretzels: p - Math.max(0, cf[key] || 0),
-            ts: ts || '',
+        if (!p) return;
+        if (p > 0) {
+          let left = p;
+          let absorbed = 0;
+          credits.forEach((credit) => {
+            if (left <= 0 || credit.sku !== key || credit.remaining <= 0) return;
+            const take = Math.min(credit.remaining, left);
+            credit.remaining -= take;
+            absorbed += take;
+            left -= take;
           });
-        }
-        cf[key] = Math.max(0, (cf[key] || 0) - p);
-        fr[key] = (fr[key] || 0) + p;
-        flowBfp[key] = (flowBfp[key] || 0) + batches;
-        if (!doughQueue[key]) doughQueue[key] = [];
-        if (p >= 0) {
-          let toConsume = p;
-          while (toConsume > 0 && doughQueue[key].length > 0) {
-            const oldest = doughQueue[key][0];
-            const take = Math.min(oldest.pretzels, toConsume);
-            oldest.pretzels -= take;
-            toConsume -= take;
-            if (oldest.pretzels <= 0) doughQueue[key].shift();
+          const real = left;
+          if (real > 0 && (cf[key] || 0) < real) {
+            bfpOverbakeEvents.push({
+              sku: key,
+              batches,
+              attributedPretzels: real,
+              availableBeforeBake: Math.max(0, cf[key] || 0),
+              phantomPretzels: real - Math.max(0, cf[key] || 0),
+              ts: ts || '',
+            });
           }
-        } else {
-          doughQueue[key].unshift({ ts, pretzels: -p });
+          cf[key] = Math.max(0, (cf[key] || 0) - real);
+          fr[key] = (fr[key] || 0) + real;
+          flowBfp[key] = (flowBfp[key] || 0) + (real / bs);
+          consumeDoughQueue(doughQueue, key, real);
+          bakeStack.push({ sku: key, absorbed, real });
+          return;
+        }
+        let toUndo = -p;
+        while (toUndo > 0) {
+          let idx = -1;
+          for (let i = bakeStack.length - 1; i >= 0; i -= 1) {
+            const effect = bakeStack[i];
+            if (effect.sku === key && (effect.absorbed > 0 || effect.real > 0)) {
+              idx = i;
+              break;
+            }
+          }
+          if (idx === -1) {
+            cf[key] = (cf[key] || 0) + toUndo;
+            fr[key] = (fr[key] || 0) - toUndo;
+            restoreDoughQueue(doughQueue, key, toUndo, ts);
+            flowBfp[key] = (flowBfp[key] || 0) - (toUndo / bs);
+            toUndo = 0;
+            break;
+          }
+          const effect = bakeStack[idx];
+          const undoReal = Math.min(effect.real, toUndo);
+          effect.real -= undoReal;
+          toUndo -= undoReal;
+          cf[key] = (cf[key] || 0) + undoReal;
+          fr[key] = (fr[key] || 0) - undoReal;
+          if (undoReal > 0) restoreDoughQueue(doughQueue, key, undoReal, ts);
+          flowBfp[key] = (flowBfp[key] || 0) - (undoReal / bs);
+          const undoAbs = Math.min(effect.absorbed, toUndo);
+          effect.absorbed -= undoAbs;
+          toUndo -= undoAbs;
+          let restore = undoAbs;
+          for (let i = credits.length - 1; i >= 0 && restore > 0; i -= 1) {
+            const credit = credits[i];
+            if (credit.sku !== key) continue;
+            const room = credit.original - credit.remaining;
+            const give = Math.min(Math.max(0, room), restore);
+            credit.remaining += give;
+            restore -= give;
+          }
+          if (effect.absorbed <= 0 && effect.real <= 0) bakeStack.splice(idx, 1);
         }
       });
-    } else if (row.action === 'cheese_done') {
-      // FOH dip batch (cheese or any retail dip in DIP_CONFIG). 1 batch =
-      // singleBatchSize dips by default; if c.size === 'double', credits
-      // doubleBatchSize. Lives in cf (refrigerated) until consumed by
-      // deliveries or FOH walk-in. No separate "bake" stage — single-step
-      // product. Same dough-age queue mechanics so the shelf-life alert fires.
-      let comps = []; try { comps = JSON.parse(row.completions || '[]'); } catch {}
+      return;
+    }
+
+    if (row.action === 'cheese_done') {
+      let comps = [];
+      try { comps = JSON.parse(row.completions || '[]'); } catch (err) { comps = []; }
       comps.forEach((c) => {
-        let key = (c.sku || '').trim();
-        if (!key) return;
-        if (skuAliases[key]) key = skuAliases[key];
+        const key = canonicalSkuKey(c.sku, aliases);
+        if (!key || countedBefore(baselines, key, ts)) return;
         const cfg = DIP_CONFIG[key];
         let bs;
         if (isDiscontinuedDipSku(key)) return;
@@ -1434,22 +1753,19 @@ export function getInventoryReport(args) {
         } else {
           bs = getBatchSize(key);
           if (!bs) {
-            // Unconfigured SKU — neither DIP_CONFIG nor BATCH_SIZES knows
-            // its yield. Warn so this isn't silently lost. Manager should
-            // add the SKU to DIP_CONFIG or skuConfig before logging more.
             // eslint-disable-next-line no-console
             console.warn(`cheese_done: unconfigured SKU "${key}" — batch not credited (add to DIP_CONFIG or sku_config).`);
             return;
           }
         }
         const batches = Number(c.batches) || 0;
-        const p = batches * bs;
-        cf[key] = (cf[key] || 0) + p;
+        const made = batches * bs;
+        cf[key] = (cf[key] || 0) + made;
         if (!doughQueue[key]) doughQueue[key] = [];
-        if (p >= 0) {
-          doughQueue[key].push({ ts, pretzels: p });
+        if (made >= 0) {
+          doughQueue[key].push({ ts, pretzels: made });
         } else {
-          let toRemove = -p;
+          let toRemove = -made;
           while (toRemove > 0 && doughQueue[key].length > 0) {
             const last = doughQueue[key][doughQueue[key].length - 1];
             const take = Math.min(last.pretzels, toRemove);
@@ -1459,26 +1775,20 @@ export function getInventoryReport(args) {
           }
         }
       });
-    } else if (row.action === 'foh_transfer') {
-      // FOH stocked the in-store speed rack from the wholesale walk-in.
-      // Sheets are measured in BFP-tray units (one sheet = one tray of
-      // pretzels). The dough leaves the wholesale accounting universe
-      // entirely (no frozen credit). Deduction order: cold-ferment FIFO
-      // first (matches FOH's mental model — they grab thawed dough off
-      // the rack), then frozen for any remainder. If the pull exceeds
-      // cf+fr combined, record the deficit in fohOverPullEvents so the
-      // manager can reconcile (typo vs. real inventory drift). The raw
-      // log row always preserves the requested sheet count.
-      let xfers = []; try { xfers = JSON.parse(row.transfers || '[]'); } catch {}
+      return;
+    }
+
+    if (row.action === 'foh_transfer') {
+      let xfers = [];
+      try { xfers = JSON.parse(row.transfers || '[]'); } catch (err) { xfers = []; }
       xfers.forEach((x) => {
-        let key = (x.sku || '').trim();
-        if (!key) return;
-        if (skuAliases[key]) key = skuAliases[key];
-        const ts2 = getTraySize(key);
-        if (!ts2) return;
+        const key = canonicalSkuKey(x.sku, aliases);
+        if (!key || countedBefore(baselines, key, ts)) return;
+        const tray = getTraySize(key);
+        if (!tray) return;
         const sheets = Number(x.sheets) || 0;
         if (!sheets) return;
-        const needed = sheets * ts2;
+        const needed = sheets * tray;
         const cfAvail = Math.max(0, cf[key] || 0);
         const frAvail = Math.max(0, fr[key] || 0);
         const fromCf = Math.min(cfAvail, needed);
@@ -1498,45 +1808,29 @@ export function getInventoryReport(args) {
             ts: ts || '',
           });
         }
-        // FIFO-consume the dough-age queue for the cf portion only. Frozen
-        // pretzels don't carry an age queue (shelf life resets at freeze).
-        if (!doughQueue[key]) doughQueue[key] = [];
-        let toConsume = fromCf;
-        while (toConsume > 0 && doughQueue[key].length > 0) {
-          const oldest = doughQueue[key][0];
-          const take = Math.min(oldest.pretzels, toConsume);
-          oldest.pretzels -= take;
-          toConsume -= take;
-          if (oldest.pretzels <= 0) doughQueue[key].shift();
-        }
+        consumeDoughQueue(doughQueue, key, fromCf);
       });
-    } else if (row.action === 'foh_sale') {
-      // Nightly snapshot of FOH retail units sold through Square (one row per
-      // day; catering already excluded upstream). Pretzels draw down dough
-      // (cold-ferment) ONLY — never frozen cases. Dips draw down completed-dip
-      // stock: cold-ferment first (the fresh walk-in batch cheese_done credits),
-      // then on-hand. cf-first for dips deliberately mirrors nothing — it just
-      // keeps the deduction off the on-hand pool that confirmed deliveries
-      // drain oh-first, so a FOH sale isn't silently absorbed by a delivery's
-      // 0-floor. Both clamp at 0; any shortfall is recorded for the manager.
+      return;
+    }
+
+    if (row.action === 'foh_sale') {
       if (row.date && row.date < FOH_SALES_SINCE) return;
       if (row.date && (row.timeStamp || '') !== (fohSaleLatestTsByDate[row.date] || '')) return;
-      let sales = []; try { sales = JSON.parse(row.completions || '[]'); } catch { return; }
+      let sales = [];
+      try { sales = JSON.parse(row.completions || '[]'); } catch (err) { return; }
       sales.forEach((c) => {
-        let key = (c.sku || '').trim();
-        if (!key) return;
-        if (skuAliases[key]) key = skuAliases[key];
+        const key = canonicalSkuKey(c.sku, aliases);
+        if (!key || countedBefore(baselines, key, ts)) return;
         const units = Number(c.units) || 0;
         if (units <= 0) return;
-        const isDip = !!DIP_CONFIG[key] || key.toLowerCase().includes('dip');
-
+        const dip = !!DIP_CONFIG[key] || key.toLowerCase().includes('dip');
         const cfAvail = Math.max(0, cf[key] || 0);
         const fromCf = Math.min(cfAvail, units);
-        const ohAvail = isDip ? Math.max(0, oh[key] || 0) : 0;
+        const ohAvail = dip ? Math.max(0, oh[key] || 0) : 0;
         const fromOh = Math.min(ohAvail, units - fromCf);
         const deficit = units - fromCf - fromOh;
         cf[key] = cfAvail - fromCf;
-        if (isDip) oh[key] = ohAvail - fromOh;
+        if (dip) oh[key] = ohAvail - fromOh;
         flowFoh[key] = (flowFoh[key] || 0) + units;
         if (deficit > 0) {
           fohSaleShortfallEvents.push({
@@ -1549,184 +1843,47 @@ export function getInventoryReport(args) {
             ts: ts || '',
           });
         }
-        // FIFO-consume the dough-age queue for the cf portion.
-        if (!doughQueue[key]) doughQueue[key] = [];
-        let toConsume = fromCf;
-        while (toConsume > 0 && doughQueue[key].length > 0) {
-          const oldest = doughQueue[key][0];
-          const take = Math.min(oldest.pretzels, toConsume);
-          oldest.pretzels -= take;
-          toConsume -= take;
-          if (oldest.pretzels <= 0) doughQueue[key].shift();
-        }
+        consumeDoughQueue(doughQueue, key, fromCf);
       });
     }
-  });
-
-  // Track every delivery's deduction decision + per-line-item breakdown so
-  // the Stock audit UI can explain why a SKU's value is what it is. Each
-  // entry: {deliveryId, customer, date, status, decision, reason, items[]}.
-  const deductionExplanations = [];
-
-  const filterDecision = (d) => {
-    if (!['delivered', 'picked_up'].includes(d.status)) {
-      return { include: false, reason: `status="${d.status || 'scheduled'}" (not confirmed)` };
-    }
-    if (!latestInventoryTs) {
-      return { include: true, reason: 'no inventory snapshot yet' };
-    }
-    if (!d.date || !latestInvDate) {
-      const ok = d._confirmedAt && d._confirmedAt > latestInventoryTs;
-      return {
-        include: !!ok,
-        reason: ok
-          ? `confirmedAt ${d._confirmedAt} > snapshot ${latestInventoryTs}`
-          : `confirmedAt ${d._confirmedAt || '(none)'} ≤ snapshot ${latestInventoryTs}`,
-      };
-    }
-    if (d.date > latestInvDate) {
-      return { include: true, reason: `delivery date ${d.date} > snapshot date ${latestInvDate} (future)` };
-    }
-    if (d.date < latestInvDate) {
-      return { include: false, reason: `delivery date ${d.date} < snapshot date ${latestInvDate} (snapshot already excludes)` };
-    }
-    // Same-date — fall back to confirmation timestamp
-    const ok = d._confirmedAt && d._confirmedAt > latestInventoryTs;
-    return {
-      include: !!ok,
-      reason: ok
-        ? `same date as snapshot, confirmedAt ${d._confirmedAt} > snapshot ${latestInventoryTs}`
-        : `same date as snapshot, confirmedAt ${d._confirmedAt || '(none)'} ≤ snapshot ${latestInventoryTs}`,
-    };
-  };
-
-  (allDeliveries || []).forEach((delivery) => {
-    const decision = filterDecision(delivery);
-    if (!decision.include) {
-      // Filtered out — capture reason for the audit trail. Skip 'scheduled'
-      // entries (the bulk of allDeliveries) since they'd flood the trail.
-      if (['delivered', 'picked_up', 'cancelled'].includes(delivery.status)) {
-        deductionExplanations.push({
-          deliveryId: delivery.deliveryId || '',
-          customer: delivery.customer || delivery.location || '?',
-          date: delivery.date || '',
-          status: delivery.status || 'scheduled',
-          confirmedAt: delivery._confirmedAt || '',
-          decision: 'skipped',
-          reason: decision.reason,
-          deleted: !!delivery._deleted,
-          items: [],
-        });
-      }
-      return;
-    }
-    // Cascade deduction with per-item audit trail. Logic unchanged from
-    // the prior implementation; we just capture which bucket each pretzel
-    // came from so the Stock audit UI can show "−24 from frozen for Lux".
-    let items = [];
-    try { items = JSON.parse(delivery.lineItems || '[]'); } catch {}
-    const cust = delivery.customer || delivery.location || '?';
-    const isShapeOnly = !!delivery._shapeOnly;
-    const itemTrail = [];
-    items.forEach(({ sku, quantity }) => {
-      let key = sku?.trim();
-      if (!key) return;
-      if (skuAliases[key]) key = skuAliases[key];
-      const qty = Number(quantity) || 0;
-      if (qty <= 0) return;
-
-      let remaining = qty;
-      let fromOh = 0; let fromCf = 0; let fromFr = 0;
-
-      // 1) onHand — canonical for cheese, retail dips, bulk dip, etc.
-      if (oh[key] != null && oh[key] > 0 && remaining > 0) {
-        fromOh = Math.min(oh[key], remaining);
-        oh[key] = Math.max(0, oh[key] - fromOh);
-        remaining -= fromOh;
-      }
-
-      // 2) cf — only for shape-only pretzel deliveries (catering boxes,
-      //    FOH Placeholder). FIFO consume the dough queue alongside so
-      //    age tracking stays accurate.
-      if (remaining > 0 && isShapeOnly && cf[key] != null && cf[key] > 0) {
-        fromCf = Math.min(cf[key], remaining);
-        cf[key] = Math.max(0, cf[key] - fromCf);
-        if (doughQueue[key]) {
-          let toConsume = fromCf;
-          while (toConsume > 0 && doughQueue[key].length > 0) {
-            const oldest = doughQueue[key][0];
-            const t = Math.min(oldest.pretzels, toConsume);
-            oldest.pretzels -= t;
-            toConsume -= t;
-            if (oldest.pretzels <= 0) doughQueue[key].shift();
-          }
-        }
-        remaining -= fromCf;
-      }
-
-      // 3) frozen — standard pretzel ship-out path. Also covers legacy
-      //    pre-Phase-3a cheese snapshots stored in fr, and FOH-only
-      //    catering-portion SKUs where the manager entered stock via the
-      //    right-column input that writes to fr for non-lifecycle-less rows.
-      if (remaining > 0 && fr[key] != null && fr[key] > 0) {
-        fromFr = Math.min(fr[key], remaining);
-        fr[key] = Math.max(0, fr[key] - fromFr);
-        remaining -= fromFr;
-      }
-
-      if (!flowDelivered[key]) flowDelivered[key] = [];
-      flowDelivered[key].push({
-        customer: cust,
-        qty,
-        fulfilled: qty - remaining,
-        // shortage > 0 means the delivery shipped without enough on-hand
-        // inventory to cover it — useful signal for the coverage UI and
-        // future "delivery audit" reports. Today the cascade caps at 0
-        // per bucket, so nothing goes negative; we just track that there
-        // was a gap.
-        shortage: remaining,
-        confirmedAt: delivery._confirmedAt || '',
-      });
-      itemTrail.push({
-        sku: key, qty, fromOh, fromCf, fromFr, shortage: remaining,
-      });
-    });
-    deductionExplanations.push({
-      deliveryId: delivery.deliveryId || '',
-      customer: cust,
-      date: delivery.date || '',
-      status: delivery.status || 'scheduled',
-      confirmedAt: delivery._confirmedAt || '',
-      decision: 'deducted',
-      reason: decision.reason,
-      deleted: !!delivery._deleted,
-      items: itemTrail,
-    });
   });
 
   Object.keys(cf).forEach((k) => { cf[k] = Math.max(0, Math.round(cf[k])); });
   Object.keys(fr).forEach((k) => { fr[k] = Math.max(0, Math.round(fr[k])); });
   Object.keys(oh).forEach((k) => { oh[k] = Math.max(0, Math.round(oh[k])); });
+  credits.forEach((credit) => {
+    credit.remaining = Math.max(0, Math.round(credit.remaining));
+  });
 
-  // Prune dough queue: drop entries past their shelf-life + 3-day grace
-  // window. They've either been consumed (zeroed) or are stale enough that
-  // they shouldn't drive aging alerts or live-stock displays. Keeps the
-  // in-memory queue bounded as log history grows over months.
+  const checks = {};
+  (productionLogs || []).forEach((row) => {
+    if (!row || row.action !== 'missed_log_checked') return;
+    const kind = row.kind || 'unlogged_bake';
+    const sku = canonicalSkuKey(row.sku, aliases);
+    const id = `${kind}|${row.deliveryId || ''}|${sku}`;
+    const when = row.timeStamp || '';
+    if (!checks[id] || when >= checks[id]) checks[id] = when;
+  });
+  const hiddenByCheck = (kind, deliveryId, sku, confirmedAt) => {
+    const when = checks[`${kind}|${deliveryId || ''}|${sku}`];
+    if (!when) return false;
+    return when >= (confirmedAt || '');
+  };
+
+  // Pretzel dough stays in the queue past 6 days so the bake screen can warn
+  // and still count it. Dips keep their shelf-life prune.
   const pruneNow = Date.now();
   Object.keys(doughQueue).forEach((sku) => {
     const dipCfg = DIP_CONFIG[sku];
-    const failAt = dipCfg ? dipCfg.shelfLifeDays : DOUGH_AGE_FAIL_DAYS;
-    const dropMs = (failAt + 3) * 86400000; // shelf-life + 3 days grace
-    doughQueue[sku] = doughQueue[sku].filter((e) => {
-      if (e.pretzels <= 0) return false;
-      const ageMs = pruneNow - new Date(e.ts).getTime();
+    doughQueue[sku] = (doughQueue[sku] || []).filter((entry) => {
+      if (!entry || entry.pretzels <= 0) return false;
+      if (!dipCfg) return true;
+      const dropMs = (dipCfg.shelfLifeDays + 3) * 86400000;
+      const ageMs = pruneNow - new Date(entry.ts).getTime();
       return ageMs < dropMs;
     });
   });
 
-  // Aging dough alerts. Per-SKU thresholds: dips configured in DIP_CONFIG
-  // use their `shelfLifeDays` (warn one day before, fail at). Pretzels and
-  // anything else fall back to the global DOUGH_AGE_WARN_DAYS / FAIL_DAYS.
   const now = Date.now();
   const agingDough = [];
   Object.entries(doughQueue).forEach(([sku, queue]) => {
@@ -1751,6 +1908,31 @@ export function getInventoryReport(args) {
   });
   agingDough.sort((a, b) => b.ageDays - a.ageDays);
 
+  const unloggedBakes = credits.filter((credit) => credit.remaining > 0
+    && !hiddenByCheck('unlogged_bake', credit.deliveryId, credit.sku, credit.confirmedAt))
+    .map((credit) => ({
+      deliveryId: credit.deliveryId,
+      customer: credit.customer,
+      date: credit.date,
+      sku: credit.sku,
+      pretzels: credit.remaining,
+      confirmedAt: credit.confirmedAt,
+    }));
+  const noStockShipments = noStock.filter((row) => !hiddenByCheck(
+    row.kind === 'dip' ? 'no_stock_dip' : 'no_stock',
+    row.deliveryId,
+    row.sku,
+    row.confirmedAt,
+  ));
+  const shipOutTabs = {};
+  credits.forEach((credit) => {
+    if (credit.remaining > 0) shipOutTabs[credit.sku] = (shipOutTabs[credit.sku] || 0) + credit.remaining;
+  });
+  const openTabs = {};
+  unloggedBakes.forEach((row) => {
+    openTabs[row.sku] = (openTabs[row.sku] || 0) + row.pretzels;
+  });
+
   return {
     effective: { coldFerment: cf, frozen: fr, onHand: oh },
     doughQueue,
@@ -1762,11 +1944,17 @@ export function getInventoryReport(args) {
       bfpOverbake: bfpOverbakeEvents,
       fohOverPull: fohOverPullEvents,
       fohSaleShortfall: fohSaleShortfallEvents,
+      unloggedBakes,
+      noStockShipments,
+      openTabs,
     },
-    snapshot: { date: latestInvDate, timestamp: latestInventoryTs, raw: snapshotRaw },
-    // Per-delivery decision trail: each entry says whether this delivery
-    // deducted inventory and why (or why it was skipped). Powers the
-    // Stock audit modal on the manager view.
+    shipOutTabs,
+    snapshot: {
+      date: latestInvDate,
+      timestamp: latestTs || passedSnapshotTs || null,
+      raw: snapshotRaw,
+      perSku,
+    },
     deductionExplanations,
   };
 }

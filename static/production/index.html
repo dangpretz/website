@@ -1280,6 +1280,30 @@
       20%, 60% { transform: translateX(-8px); }
       40%, 80% { transform: translateX(8px); }
     }
+    .crew-banner {
+      display: block; width: 100%; text-align: left;
+      background: #fff3cd; color: #1A1A1A; border: none; border-radius: 14px;
+      padding: 14px 16px; margin: 0 0 10px;
+      font: 700 16px/1.35 'Manrope', sans-serif;
+      min-height: 56px; cursor: pointer;
+    }
+    .age-line {
+      font: 700 16px/1.35 'Manrope', sans-serif; color: #fff; margin: 0 2px 8px;
+    }
+    .team-card .age-line { color: var(--dark); }
+    .count-card {
+      background: #fff; border-radius: 14px; padding: 16px; margin: 0 0 12px;
+    }
+    .count-card h2 { font: 800 18px/1.3 'Manrope', sans-serif; margin: 0 0 4px; color: var(--dark); }
+    .count-place { font: 600 14px/1.3 'Manrope', sans-serif; color: #777; margin: 0 0 8px; }
+    .count-label { font: 700 16px/1.3 'Manrope', sans-serif; margin: 14px 0 4px; color: var(--dark); }
+    .count-value {
+      flex: 1; font: 800 22px/1.3 'Manrope', sans-serif; text-align: center; color: var(--dark);
+      min-height: 32px; margin: 8px 0;
+    }
+    .count-last { font: 600 14px/1.35 'Manrope', sans-serif; color: #888; margin: 12px 0 0; }
+    .count-card .n-step { margin-top: 4px; align-items: center; }
+    .count-card .n-step button { flex: 0 0 72px; min-height: 56px; min-width: 72px; font-size: 28px; }
     .staff-screen { padding: 8px 12px 28px; }
     .staff-h {
       font: 800 18px/1.3 'Manrope', sans-serif; color: #fff;
@@ -1581,7 +1605,28 @@
     CLOSED_DAY_PRODUCTION,
     closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
     relocateClosedMakeDay,
-  } from '../../scripts/inventory.js?v=2026-12-07-next-open-day';
+  } from '../../scripts/inventory.js?v=2026-12-10-ship-out';
+  import {
+    WEEKLY_COUNT_SKUS,
+    caseSizeForCount,
+    countDateThisWeek,
+    isDipCountItem,
+    isWeeklyCountDay,
+    lastCountText,
+    parseCountWeekday,
+    resolveWeeklyCountWeekday,
+    spellCount,
+    weeklyCountProgress,
+    weeklyCountSnapshot,
+  } from '../../scripts/weekly-count.js?v=2026-12-10-ship-out';
+  import {
+    doughAgeLine,
+    managerLateQuestion,
+    managerMissedBakeText,
+    managerNoStockText,
+    missedBakeBannerText,
+    openTabLine,
+  } from '../../scripts/planner-alerts.js?v=2026-12-10-ship-out';
   import {
     itemHasPriorityCustomer,
     orderBfpAllocation,
@@ -1609,6 +1654,7 @@
     taskHint,
     taskLabel,
     tasksForTeam,
+    mondayOf,
     weekdayName,
     weeklyOutlook,
   } from '../../scripts/boh-tasks.js?v=2026-12-09-short';
@@ -1688,9 +1734,8 @@
   // ║ INVENTORY LEDGER (events after snapshot timestamp)                       ║
   // ║                                                                          ║
   // ║   shape_done +N  → cf += N×bs (also appended to dough age queue)         ║
-  // ║   bfp_done   +N  → cf -= N×bs (cap 0, FIFO from oldest)                  ║
-  // ║                  → fr += N×bs                                            ║
-  // ║   delivery confirmed → fr -= delivery qty (cap 0)                        ║
+  // ║   bfp_done   +N  → ship-out tab first (moves nothing), then dough→frozen ║
+  // ║   delivery confirmed → frozen, then dough (dips: on hand, then made)     ║
   // ║                                                                          ║
   // ║ Snapshot establishes a checkpoint. All flows since are layered on top.   ║
   // ║ Same-day events use timestamp comparison (not date), so a mid-day count  ║
@@ -1830,6 +1875,15 @@
               : ['en','es'].includes(_langStored) ? _langStored
               : _isWorkerView ? 'es'
               : _langBrowser;
+  // Gisela's first dough shift of the week. There is no per-person shift
+  // list in the app, so the day is configurable and defaults to Tuesday.
+  const _countStored = (() => { try { return localStorage.getItem('prod-count-weekday'); } catch { return null; } })();
+  const weeklyCountWeekday = resolveWeeklyCountWeekday(_urlSearch.get('countday'), _countStored);
+  if (parseCountWeekday(_urlSearch.get('countday')) != null) {
+    try { localStorage.setItem('prod-count-weekday', String(weeklyCountWeekday)); } catch { /* this load still uses the url */ }
+  }
+  let weeklyCountHidden = false;
+  let weeklyDraft = { sku: '', dough: null, frozen: null, onHand: null };
 
   const I18N = {
     en: {
@@ -3300,6 +3354,7 @@
       </div>
       <div class="team-body">
         ${workersHtml}
+        ${isBFP ? doughAgeLines() : ''}
         ${ingredientLogLinkHtml}
         ${skuHtml}
         ${totalHtml}
@@ -4135,9 +4190,116 @@
     </article>`;
   }
 
+  function missedBakeBanners() {
+    let rows = [];
+    try {
+      rows = (getInventoryReportLocal().alerts && getInventoryReportLocal().alerts.unloggedBakes) || [];
+    } catch (err) { rows = []; }
+    return rows.map((row) => {
+      const text = missedBakeBannerText({
+        skuName: skuDisplayName(row.sku),
+        customer: row.customer,
+        lang: appLang,
+      });
+      return `<button type="button" class="crew-banner" data-log-missed-bake data-sku="${esc(row.sku)}" data-pretzels="${esc(String(row.pretzels))}">${esc(text)}</button>`;
+    }).join('');
+  }
+
+  function doughAgeLines() {
+    let rows = [];
+    try {
+      rows = ((getInventoryReportLocal().alerts && getInventoryReportLocal().alerts.agingDough) || [])
+        .filter((row) => row.critical && !DIP_CONFIG[row.sku]);
+    } catch (err) { rows = []; }
+    return rows.map((row) => `<p class="age-line">${esc(doughAgeLine({
+      skuName: skuDisplayName(row.sku),
+      ageDays: row.ageDays,
+      lang: appLang,
+    }))}</p>`).join('');
+  }
+
+  function countValueText(value, sku) {
+    if (value == null) return '—';
+    return spellCount({
+      count: value,
+      caseSize: caseSizeForCount(sku),
+      lang: appLang,
+      kind: isDipCountItem(sku) ? 'dip' : 'pretzel',
+    });
+  }
+
+  function lastCountFor(sku) {
+    const row = (getInventoryReportLocal().snapshot.perSku || {})[sku];
+    if (!row || !row.date) return tx('Sin conteo anterior', 'No count yet');
+    return lastCountText({
+      dateLabel: fmtShort(parseDate(row.date)),
+      dough: row.coldFerment,
+      frozen: row.frozen,
+      onHand: row.onHand,
+      caseSize: caseSizeForCount(sku),
+      lang: appLang,
+      kind: isDipCountItem(sku) ? 'dip' : 'pretzel',
+    });
+  }
+
+  function countBucket(label, bucket, sku) {
+    return `<p class="count-label">${esc(label)}</p>
+      <div class="n-step">
+        <button type="button" data-count-bump data-bucket="${esc(bucket)}" data-delta="-1" aria-label="${esc(tx('Menos', 'Less'))}">−</button>
+        <div class="count-value">${esc(countValueText(weeklyDraft[bucket], sku))}</div>
+        <button type="button" data-count-bump data-bucket="${esc(bucket)}" data-delta="1" aria-label="${esc(tx('Más', 'More'))}">+</button>
+      </div>
+      <button type="button" class="text-action" data-count-zero data-bucket="${esc(bucket)}">${esc(tx('Cero', 'Zero'))}</button>`;
+  }
+
+  // One item per screen, blank until they tap. Shows on the configured
+  // weekday (Tuesday unless ?countday= says otherwise), on today's dough phone.
+  function renderWeeklyCount(dateStr) {
+    const today = toDateStr(new Date());
+    if (dateStr !== today || !isWeeklyCountDay(today, weeklyCountWeekday)) return '';
+    const progress = weeklyCountProgress(productionLogs, mondayOf(today));
+    if (!progress.pending.length) return '';
+    const sku = progress.pending[0];
+    if (weeklyDraft.sku !== sku) {
+      weeklyDraft = { sku, dough: null, frozen: null, onHand: null };
+    }
+    const dip = isDipCountItem(sku);
+    const cs = caseSizeForCount(sku);
+    const stepHint = cs
+      ? tx(`Suma de 1 caja de ${cs}`, `Adds 1 case of ${cs}`)
+      : tx('Suma de 1', 'Adds 1');
+    const ready = dip
+      ? weeklyDraft.onHand != null
+      : weeklyDraft.dough != null && weeklyDraft.frozen != null;
+    const place = `${WEEKLY_COUNT_SKUS.length - progress.pending.length + 1} / ${WEEKLY_COUNT_SKUS.length}`;
+    const boxes = dip
+      ? countBucket(tx('En el refri', 'In the fridge'), 'onHand', sku)
+      : countBucket(tx('Masa en el refri', 'Dough in the fridge'), 'dough', sku)
+        + countBucket(tx('Congelado', 'Frozen'), 'frozen', sku);
+    return `<section class="count-card">
+      <h2>${esc(tx('Conteo de la semana', 'Weekly count'))}</h2>
+      <p class="count-place">${esc(place)}</p>
+      <p class="sku-name">${esc(skuDisplayName(sku))}</p>
+      <p class="count-place">${esc(stepHint)}</p>
+      ${boxes}
+      <p class="count-last">${esc(lastCountFor(sku))}</p>
+      <button type="button" class="primary-action" data-count-save data-sku="${esc(sku)}" ${ready ? '' : 'disabled'}>${esc(tx('Guardar', 'Save'))}</button>
+      <button type="button" class="text-action" data-count-skip data-sku="${esc(sku)}">${esc(tx('Saltar', 'Skip'))}</button>
+      <button type="button" class="text-action" data-hide-count>${esc(tx('Ver la masa de hoy', "See today's dough"))}</button>
+    </section>`;
+  }
+
   function renderStaffDay(type, dateStr) {
     const cleaning = renderStaffCleaning(type, dateStr);
+    const banners = missedBakeBanners();
     if (type === 'shape') {
+      const countCard = renderWeeklyCount(dateStr);
+      if (countCard && !weeklyCountHidden) {
+        return `<div class="staff-screen">${banners}${countCard}</div>`;
+      }
+      const reopen = countCard
+        ? `<button type="button" class="text-action" data-show-count style="color:#fff">${esc(tx('Conteo de la semana', 'Weekly count'))}</button>`
+        : '';
       const items = buildWorkerItems('shape', dateStr).filter((d) => !DIP_CONFIG[d.sku]);
       const rows = items.map((d) => renderStaffBatchRow('shape', dateStr, d)).join('');
       const cheese = renderCheeseStaffRow(dateStr);
@@ -4151,6 +4313,7 @@
         ? `<p class="staff-note">${esc(tx(`Total hoy: ${totalBatches} ${batchWord(totalBatches)}`, `Today's total: ${totalBatches} ${batchWord(totalBatches)}`))}</p>`
         : '';
       return `<div class="staff-screen">
+        ${banners}${reopen}
         <h2 class="staff-h">${esc(tx('Hoy', 'Today'))}</h2>
         ${totalLine}${empty}${rows}${cheese}
         <h2 class="staff-h">${esc(tx('Ingredientes de hoy', "Today's ingredients"))}</h2>
@@ -4179,7 +4342,9 @@
       ? ''
       : `<p class="staff-empty">${esc(tx('Sin pedidos hoy', 'No orders today'))}</p>`;
     return `<div class="staff-screen">
+      ${banners}
       <h2 class="staff-h">${esc(tx('Hornear hoy', 'Bake today'))}</h2>
+      ${doughAgeLines()}
       ${bake}
       <h2 class="staff-h">${esc(tx('Pedidos de hoy', "Today's orders"))}</h2>
       <p class="staff-note">${esc(tx('Escribe el cliente y la fecha en cada caja', 'Write the customer and the date on each box'))}</p>
@@ -6200,7 +6365,7 @@
         const fg = hasCritical ? 'var(--red)' : '#856404';
         const icon = hasCritical ? '🔴' : '🟡';
         const label = hasCritical
-          ? (appLang === 'es' ? `Masa pasada — descartar o usar hoy:` : `Aging dough past ${DOUGH_AGE_FAIL_DAYS} days — discard or use today:`)
+          ? (appLang === 'es' ? 'Revisa la edad de la masa antes de hornear:' : 'Check dough age before baking:')
           : (appLang === 'es' ? 'Masa envejeciendo — usar pronto:'    : 'Aging dough — use soon:');
         agingDoughHtml = `<div class="alert-banner" style="background:${bg};color:${fg}"><strong>${icon} ${label}</strong> ${items}</div>`;
       }
@@ -6236,7 +6401,7 @@
       }</div>`
       : '';
     const alertHtml = userRole === 'manager'
-      ? (closedDayHtml + agingDoughHtml + overbakeHtml + discontinuedPretzelNote() + unconfigHtml + dupHtml + unconfirmedHtml)
+      ? (closedDayHtml + managerInventoryAlerts() + agingDoughHtml + overbakeHtml + discontinuedPretzelNote() + unconfigHtml + dupHtml + unconfirmedHtml)
       : '';
     document.getElementById('alert-area').innerHTML = alertHtml;
 
@@ -6311,7 +6476,210 @@
 
   // ─── BIND ACTIONS ─────────────────────────────────────────────────────────
 
+  function managerAlertCard(text, question, kind, row) {
+    const check = tx('Ya lo revisé', 'Mark checked');
+    return `<div class="alert-banner">
+      <div>${esc(text)}</div>
+      <div>${esc(question)}</div>
+      <button type="button" class="btn-link" style="min-height:48px;font-size:16px;padding:8px 0" data-missed-check data-kind="${esc(kind)}" data-delivery-id="${esc(row.deliveryId || '')}" data-sku="${esc(row.sku || '')}">${esc(check)}</button>
+    </div>`;
+  }
+
+  function managerInventoryAlerts() {
+    let report;
+    try { report = getInventoryReportLocal(); } catch (err) { return ''; }
+    const chunks = [];
+    (report.alerts.unloggedBakes || []).forEach((row) => {
+      const when = row.date ? fmtShort(parseDate(row.date)) : '';
+      const name = skuDisplayName(row.sku);
+      chunks.push(managerAlertCard(
+        managerMissedBakeText({
+          customer: row.customer, dateLabel: when, pretzels: row.pretzels, skuName: name, lang: appLang,
+        }),
+        managerLateQuestion({ dateLabel: when, kind: 'pretzel', lang: appLang }),
+        'unlogged_bake',
+        row,
+      ));
+    });
+    (report.alerts.noStockShipments || []).forEach((row) => {
+      const when = row.date ? fmtShort(parseDate(row.date)) : '';
+      const name = skuDisplayName(row.sku);
+      const kind = row.kind === 'dip' ? 'dip' : 'pretzel';
+      chunks.push(managerAlertCard(
+        managerNoStockText({
+          customer: row.customer, dateLabel: when, pretzels: row.shortage, skuName: name, kind, lang: appLang,
+        }),
+        managerLateQuestion({ dateLabel: when, kind, lang: appLang }),
+        kind === 'dip' ? 'no_stock_dip' : 'no_stock',
+        row,
+      ));
+    });
+    const tabLines = Object.entries(report.alerts.openTabs || {}).map(([sku, n]) => openTabLine({
+      skuName: skuDisplayName(sku), pretzels: n, lang: appLang,
+    }));
+    if (tabLines.length) {
+      const title = tx('Ya contado en un envío', 'Already counted by a ship-out');
+      chunks.push(`<div class="alert-banner"><strong>${esc(title)}</strong> ${esc(tabLines.join(' · '))}</div>`);
+    }
+    const today = toDateStr(new Date());
+    const countDay = countDateThisWeek(today, weeklyCountWeekday);
+    if (countDay && today >= countDay) {
+      const progress = weeklyCountProgress(productionLogs, mondayOf(today));
+      const bits = [];
+      if (progress.pending.length) {
+        const n = progress.pending.length;
+        bits.push(tx(
+          `Falta el conteo de esta semana (${n}).`,
+          `This week's count is still open (${n}).`,
+        ));
+      }
+      if (progress.skipped.length) {
+        const names = progress.skipped.map((sku) => skuDisplayName(sku)).join(', ');
+        bits.push(tx(`Saltados: ${names}`, `Skipped: ${names}`));
+      }
+      if (bits.length) chunks.push(`<div class="alert-banner">${esc(bits.join(' '))}</div>`);
+    }
+    return chunks.join('');
+  }
+
+  async function logMissedBake(btn) {
+    const sku = btn.dataset.sku || '';
+    const pretzels = Number(btn.dataset.pretzels) || 0;
+    const bs = getBatchSize(sku);
+    if (!sku || !bs || pretzels <= 0) return;
+    btn.disabled = true;
+    const dateStr = toDateStr(new Date());
+    try {
+      await appendLog(PRODUCTION_LOG, {
+        action: 'bfp_done',
+        date: dateStr,
+        completions: JSON.stringify([{ sku, batches: pretzels / bs }]),
+        workers: getWorkers('bfp', dateStr),
+        timeStamp: new Date().toISOString(),
+      });
+      await loadProduction();
+      schedule = buildOptimalSchedule();
+      render();
+    } catch (err) {
+      btn.disabled = false;
+      showStepperError();
+    }
+  }
+
+  async function markMissedChecked(btn) {
+    btn.disabled = true;
+    try {
+      await appendLog(PRODUCTION_LOG, {
+        action: 'missed_log_checked',
+        kind: btn.dataset.kind || 'unlogged_bake',
+        deliveryId: btn.dataset.deliveryId || '',
+        sku: btn.dataset.sku || '',
+        date: toDateStr(new Date()),
+        timeStamp: new Date().toISOString(),
+      });
+      await loadProduction();
+      schedule = buildOptimalSchedule();
+      render();
+    } catch (err) {
+      btn.disabled = false;
+      showStepperError();
+    }
+  }
+
+  function bumpWeeklyCount(bucket, delta) {
+    const step = caseSizeForCount(weeklyDraft.sku) || 1;
+    const cur = weeklyDraft[bucket];
+    if (delta < 0) {
+      if (cur == null) return;
+      weeklyDraft[bucket] = Math.max(0, cur - step);
+    } else if (cur == null) {
+      weeklyDraft[bucket] = step;
+    } else {
+      weeklyDraft[bucket] = cur + step;
+    }
+    renderPreservingScroll();
+  }
+
+  async function saveWeeklyItem(sku) {
+    const dip = isDipCountItem(sku);
+    if (dip && weeklyDraft.onHand == null) return;
+    if (!dip && (weeklyDraft.dough == null || weeklyDraft.frozen == null)) return;
+    const snap = weeklyCountSnapshot({
+      sku,
+      dough: weeklyDraft.dough,
+      frozen: weeklyDraft.frozen,
+      onHand: weeklyDraft.onHand,
+    });
+    await appendLog(PRODUCTION_LOG, {
+      action: 'weekly_count',
+      date: toDateStr(new Date()),
+      sku,
+      snapshots: JSON.stringify([snap]),
+      timeStamp: new Date().toISOString(),
+    });
+    weeklyDraft = { sku: '', dough: null, frozen: null, onHand: null };
+    await loadProduction();
+    schedule = buildOptimalSchedule();
+    render();
+  }
+
+  async function skipWeeklyItem(sku) {
+    await appendLog(PRODUCTION_LOG, {
+      action: 'weekly_count_skip',
+      date: toDateStr(new Date()),
+      sku,
+      timeStamp: new Date().toISOString(),
+    });
+    weeklyDraft = { sku: '', dough: null, frozen: null, onHand: null };
+    await loadProduction();
+    schedule = buildOptimalSchedule();
+    render();
+  }
+
+  function bindShipOutUi() {
+    document.querySelectorAll('[data-log-missed-bake]').forEach((btn) => {
+      btn.addEventListener('click', () => { logMissedBake(btn); });
+    });
+    document.querySelectorAll('[data-missed-check]').forEach((btn) => {
+      btn.addEventListener('click', () => { markMissedChecked(btn); });
+    });
+    document.querySelectorAll('[data-count-bump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        bumpWeeklyCount(btn.dataset.bucket, Number(btn.dataset.delta));
+      });
+    });
+    document.querySelectorAll('[data-count-zero]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        weeklyDraft[btn.dataset.bucket] = 0;
+        renderPreservingScroll();
+      });
+    });
+    document.querySelectorAll('[data-count-save]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        saveWeeklyItem(btn.dataset.sku).catch(() => showStepperError());
+      });
+    });
+    document.querySelectorAll('[data-count-skip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        skipWeeklyItem(btn.dataset.sku).catch(() => showStepperError());
+      });
+    });
+    document.querySelectorAll('[data-hide-count]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        weeklyCountHidden = true;
+        render();
+      });
+    });
+    document.querySelectorAll('[data-show-count]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        weeklyCountHidden = false;
+        render();
+      });
+    });
+  }
+
   function bindActions() {
+    bindShipOutUi();
     // Ingredient scans — one field per dough-type card. Enter logs
     // immediately and only refreshes that card's own list div (never the
     // full render()), so continuous rapid-fire scanning never loses focus.
