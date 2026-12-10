@@ -1,103 +1,100 @@
-/* Mon–Thu (America/Denver) the shop counter is closed and the Square
-   pickup menu stays off. Point ORDER NOW / Order Online at catering.
-   Open Fri–Sun through Dec 27 leave those links alone, except Christmas
-   Day (Fri Dec 25), which is closed. After Sun Dec 27 retail is closed
-   and the note is only that wholesale orders continue. Do not add an
-   online-ordering link. */
-(function weekdayOrder() {
-  const CATERING = './catering.html';
-  const WHOLESALE = './wholesale.html';
-  const RETAIL_LAST_DAY = '2026-12-27';
-  const CHRISTMAS_DAY = '2026-12-25';
-  const CLOSED = {
-    Mon: true,
-    Tue: true,
-    Wed: true,
-    Thu: true,
-  };
+/* Pickup ordering (America/Denver) uses the existing Cash App links.
+   Those links stay on the open retail days (Dec 11–13, Dec 18–20,
+   Dec 26–27). Every other day through Dec 27 points ORDER NOW / Order
+   Online at catering. After Sun Dec 27 the note is only that wholesale
+   orders continue. Cash App still decides whether the menu accepts an
+   order. Do not add a new online-ordering link. */
+import {
+  CHRISTMAS_DAY,
+  CHRISTMAS_EVE,
+  RETAIL_LAST_DAY,
+  denverDay,
+  isRetailOpenDay,
+} from './shop-closure-logic.js';
 
-  function denverNow() {
-    // Test hook: set before this script runs. Not a public page parameter.
-    // eslint-disable-next-line no-underscore-dangle
-    const override = window.__DPC_NOW;
-    if (typeof override === 'string' && override) {
-      const parsed = new Date(override);
-      if (!Number.isNaN(parsed.getTime())) return parsed;
-    }
-    return new Date();
+const CATERING = './catering.html';
+const WHOLESALE = './wholesale.html';
+
+function currentDate() {
+  // Test hook: set before this script runs. Not a public page parameter.
+  // eslint-disable-next-line no-underscore-dangle
+  const override = typeof window !== 'undefined' ? window.__DPC_NOW : '';
+  if (typeof override === 'string' && override) {
+    const parsed = new Date(override);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
   }
+  return new Date();
+}
 
-  function denverDay(date) {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Denver',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(date);
-  }
+function closedLabel(day) {
+  if (day === CHRISTMAS_EVE) return 'Closed Christmas Eve. ';
+  if (day === CHRISTMAS_DAY) return 'Closed Christmas Day. ';
+  return 'Closed Mon\u2013Thu. ';
+}
 
-  function cateringLink() {
-    const anchor = document.createElement('a');
-    anchor.href = CATERING;
-    anchor.textContent = 'Order catering here';
-    return anchor;
-  }
+function cateringLink(doc) {
+  const anchor = doc.createElement('a');
+  anchor.setAttribute('href', CATERING);
+  anchor.textContent = 'Order catering here';
+  return anchor;
+}
 
-  function wholesaleLink() {
-    const anchor = document.createElement('a');
-    anchor.href = WHOLESALE;
-    anchor.textContent = 'Wholesale orders continue.';
-    return anchor;
-  }
+function wholesaleLink(doc) {
+  const anchor = doc.createElement('a');
+  anchor.setAttribute('href', WHOLESALE);
+  anchor.textContent = 'Wholesale orders continue.';
+  return anchor;
+}
 
-  function note(ended) {
-    const paragraph = document.createElement('p');
-    paragraph.className = 'weekday-closed-note';
-    if (ended) {
-      paragraph.appendChild(wholesaleLink());
-      return paragraph;
-    }
-    paragraph.appendChild(document.createTextNode('Closed Mon\u2013Thu. '));
-    paragraph.appendChild(cateringLink());
+function note(doc, day, ended) {
+  const paragraph = doc.createElement('p');
+  paragraph.className = 'weekday-closed-note';
+  if (ended) {
+    paragraph.appendChild(wholesaleLink(doc));
     return paragraph;
   }
+  paragraph.appendChild(doc.createTextNode(closedLabel(day)));
+  paragraph.appendChild(cateringLink(doc));
+  return paragraph;
+}
 
-  const now = denverNow();
-  let weekday = '';
+export default function applyPickupLinks(doc, date) {
   let day = '';
   try {
-    weekday = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Denver',
-      weekday: 'short',
-    }).format(now);
-    day = denverDay(now);
+    day = denverDay(date);
   } catch (error) {
     return;
   }
-  const retailEnded = day > RETAIL_LAST_DAY || day === CHRISTMAS_DAY;
-  if (!retailEnded && !CLOSED[weekday]) return;
+  if (isRetailOpenDay(date)) return;
 
-  document.querySelectorAll('a[href*="cash.app/order/"]').forEach((link) => {
-    link.href = CATERING;
+  const retailEnded = day > RETAIL_LAST_DAY;
+  Array.from(doc.querySelectorAll('a')).forEach((link) => {
+    const href = link.getAttribute('href') || '';
+    if (!href.includes('cash.app/order/')) return;
+    link.setAttribute('href', CATERING);
     const next = link.nextElementSibling;
-    const alreadyNoted = next && next.classList.contains('weekday-closed-note');
+    const alreadyNoted = next && next.classList && next.classList.contains('weekday-closed-note');
     if (!link.closest('.nav-links') && !alreadyNoted) {
-      link.insertAdjacentElement('afterend', note(retailEnded));
+      link.insertAdjacentElement('afterend', note(doc, day, retailEnded));
     }
   });
 
-  const nav = document.querySelector('.site-nav');
+  const nav = doc.querySelector('.site-nav');
   if (nav && !nav.querySelector('.weekday-closed-bar')) {
-    const bar = document.createElement('p');
+    const bar = doc.createElement('p');
     bar.className = 'weekday-closed-bar';
     if (retailEnded) {
-      bar.appendChild(wholesaleLink());
+      bar.appendChild(wholesaleLink(doc));
     } else {
-      bar.appendChild(document.createTextNode('Closed Mon\u2013Thu. '));
-      bar.appendChild(cateringLink());
+      bar.appendChild(doc.createTextNode(closedLabel(day)));
+      bar.appendChild(cateringLink(doc));
     }
     const wrap = nav.querySelector('.nav-wrap');
     if (wrap) wrap.insertAdjacentElement('afterend', bar);
     else nav.appendChild(bar);
   }
-}());
+}
+
+if (typeof document !== 'undefined') {
+  applyPickupLinks(document, currentDate());
+}

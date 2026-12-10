@@ -1,20 +1,36 @@
 /* Retail counter hours through Sun Dec 27, 2026 (America/Denver).
-   Fri & Sat 11am–7pm and Sun 11am–6pm until that last open day, except
-   Christmas Day (Fri Dec 25), which is closed. After Dec 27 the seasonal
-   hours notice becomes “Wholesale orders continue.” with a link to wholesale.
-   Do not invent later retail hours. */
+   Fri–Sun 11am–6pm on Dec 11–13, Dec 18–20, and Dec 26–27.
+   Closed Christmas Eve, Christmas Day, New Year's Eve, and New Year's Day.
+   After Dec 27 the seasonal hours notice becomes “Wholesale orders continue.”
+   with a link to wholesale. Do not invent later retail hours. */
 
 export const RETAIL_LAST_DAY = '2026-12-27';
+export const CHRISTMAS_EVE = '2026-12-24';
 export const CHRISTMAS_DAY = '2026-12-25';
+export const NEW_YEARS_EVE = '2026-12-31';
+export const NEW_YEARS_DAY = '2027-01-01';
 
-export const RETAIL_HOURS_NOTICE = 'Open Fri & Sat 11am-7pm, Sun 11am-6pm through Sun, Dec 27. '
-  + 'Closed Christmas Day (Fri, Dec 25). '
+export const RETAIL_OPEN_DAYS = [
+  '2026-12-11',
+  '2026-12-12',
+  '2026-12-13',
+  '2026-12-18',
+  '2026-12-19',
+  '2026-12-20',
+  '2026-12-26',
+  '2026-12-27',
+];
+
+export const RETAIL_HOURS_NOTICE = 'Open Fri-Sun 11am-6pm on Dec 11-13, Dec 18-20, and Dec 26-27. '
+  + 'Closed Christmas Eve (Thu, Dec 24), Christmas Day (Fri, Dec 25), '
+  + 'New Year\'s Eve (Thu, Dec 31), and New Year\'s Day (Fri, Jan 1). '
   + 'Our retail shop\'s last day is Sun, Dec 27; wholesale orders continue.';
 
 export const AFTER_RETAIL_LABEL = 'Wholesale orders continue.';
 
 const LEGACY_CLOSURE = /Shop closed Mon Nov 30/;
-const RETAIL_SENTENCE = /Open Fri & Sat 11am-7pm, Sun 11am-6pm through Sun, Dec 27/;
+const RETAIL_SENTENCE = /Open Fri-Sun 11am-6pm on Dec 11-13, Dec 18-20, and Dec 26-27/;
+const OPEN_DAY = new Set(RETAIL_OPEN_DAYS);
 const HOURS_TIME = /11\s*am\s*[–—-]\s*[678]\s*pm/i;
 const HOURS_DAY = /fri|sunday/i;
 
@@ -33,6 +49,10 @@ export function retailHoursActive(date) {
 
 export function isChristmasDay(date) {
   return denverDay(date) === CHRISTMAS_DAY;
+}
+
+export function isRetailOpenDay(date) {
+  return OPEN_DAY.has(denverDay(date));
 }
 
 export function resolveClosureDate(override, now = new Date()) {
@@ -104,5 +124,5 @@ export function applyShopClosure(doc, date) {
     hideOpenBadges(doc);
     return;
   }
-  if (day === CHRISTMAS_DAY) hideOpenBadges(doc);
+  if (day === CHRISTMAS_EVE || day === CHRISTMAS_DAY) hideOpenBadges(doc);
 }
