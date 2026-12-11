@@ -286,6 +286,17 @@ export const CASE_SIZES = {
   'bees bats': 0,
 };
 
+// Bags inside one wholesale case. Only SKUs packed that way are listed.
+// 7oz pretzels are 8 bags of 4, which is the 32-pretzel case. 10oz (12),
+// mammoth (25), twists, hot-dog buns, bombs, and bats are not bagged.
+export const BAGS_PER_CASE = {
+  '7oz plain': { count: 8, each: 4 },
+  '7oz bbk': { count: 8, each: 4 },
+  '7oz spicy bee': { count: 8, each: 4 },
+  '7oz bootlegger': { count: 8, each: 4 },
+  '7oz pepperoni': { count: 8, each: 4 },
+};
+
 // English → Spanish display names for SKUs whose Spanish name differs from
 // the SKU string (shared by the production app and the wholesale counts page).
 export const SKU_NAMES_ES = {
@@ -315,6 +326,19 @@ export const LEGACY_SKU_RENAMES = {
   '6.5oz bootlegger': '7oz bootlegger',
   '6.5oz pepperoni': '7oz pepperoni',
 };
+
+// Bags per case for display. A saved sku_config wins. Otherwise the
+// static catalog above. Null means this product is not packed in bags.
+export function bagsPerCaseFor(sku, skuConfig = {}) {
+  const canonical = LEGACY_SKU_RENAMES[sku] || sku;
+  const cfg = (skuConfig && (skuConfig[canonical] || skuConfig[sku])) || {};
+  const count = Number(cfg.bagsPerCase) || 0;
+  const each = Number(cfg.pretzelsPerBag) || 0;
+  if (count > 0 && each > 0) return { count, each };
+  const catalog = BAGS_PER_CASE[canonical];
+  if (!catalog || !(catalog.count > 0) || !(catalog.each > 0)) return null;
+  return { count: catalog.count, each: catalog.each };
+}
 
 // Per-SKU allowed case sizes. First value = default selection in dropdown.
 // SKUs missing or empty array → no standard cases (pretzel-only entry).
@@ -1053,12 +1077,15 @@ export function resolveProductionLogs(logs) {
             if (Array.isArray(parsed)) expandsTo = parsed;
           } catch (_) {}
         }
+        const bagsPerCase = Number(row.bagsPerCase) || 0;
+        const pretzelsPerBag = Number(row.pretzelsPerBag) || 0;
         skuConfig[row.sku] = {
           batchSize: Number(row.batchSize) || 0,
           traySize: Number(row.traySize) || 0,
           caseSize: Number(row.caseSize) || 0,
           type: row.type || 'standard',
           ...(expandsTo ? { expandsTo } : {}),
+          ...(bagsPerCase > 0 && pretzelsPerBag > 0 ? { bagsPerCase, pretzelsPerBag } : {}),
         };
       }
     } else if (row.action === 'sku_alias') {
