@@ -56,13 +56,15 @@ function ranchOrder(date, customer = "Thieve's Guild") {
 
 describe('CLOSED_DAYS', () => {
   it('lists each closure once as a full ISO date', () => {
-    assert.deepEqual(CLOSED_DAYS, ['2026-12-24', '2026-12-25', '2027-01-01']);
+    assert.deepEqual(CLOSED_DAYS, ['2026-12-24', '2026-12-25', '2026-12-31', '2027-01-01']);
     CLOSED_DAYS.forEach((day) => {
       assert.match(day, /^\d{4}-\d{2}-\d{2}$/);
       assert.equal(isClosedDay(day), true);
     });
     assert.equal(isClosedDay('2026-12-23'), false);
     assert.equal(isClosedDay('2026-12-26'), false);
+    assert.equal(isClosedDay('2026-12-30'), false);
+    assert.equal(isClosedDay('2026-12-31'), true);
     assert.equal(isClosedDay('2027-01-02'), false);
   });
 });
@@ -360,7 +362,7 @@ describe('planner pages surface the flag', () => {
   const planner = readFileSync(new URL('../static/delivery-planner/index.html', import.meta.url), 'utf8');
 
   it('the production scheduler skips closed days and does not invent a new ship date', () => {
-    assert.match(production, /inventory\.js\?v=2026-12-10-ship-out/);
+    assert.match(production, /inventory\.js\?v=2026-12-11-dough-cover/);
     assert.match(production, /closedDayPlanForOrder\(delivery\)/);
     assert.match(production, /if \(!plan\.schedule\) return/);
     assert.match(production, /if \(isClosedDay\(dayStr\)\) continue/);
@@ -372,7 +374,7 @@ describe('planner pages surface the flag', () => {
   });
 
   it('the delivery planner badges the order and keeps Closed on an empty day', () => {
-    assert.match(planner, /inventory\.js\?v=2026-12-10-ship-out/);
+    assert.match(planner, /inventory\.js\?v=2026-12-11-dough-cover/);
     assert.match(planner, /function closedDayBadgeHtml/);
     assert.match(planner, /closedDayBadge\(row\)/);
     assert.match(planner, /closed-day-badge/);

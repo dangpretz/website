@@ -235,6 +235,39 @@ export function packoutPretzels(line, catalogSize) {
 }
 
 /**
+ * Pretzels still to bake. A finished bake drops off.
+ *
+ * `bakedPretzels` is today's bfp_done. Pretzels already explained by a
+ * delivered order are not subtracted again from a different open order.
+ * Work need is batches still on the schedule (not the day's full workload,
+ * which includes pretzels already baked). The list shows the larger of
+ * the open orders and that remaining work, after today's open bakes.
+ */
+export function pendingBakeQuantities({
+  openOrderPretzels = {},
+  bakedPretzels = {},
+  deliveredPretzels = {},
+  workNeedPretzels = {},
+} = {}) {
+  const skus = new Set([
+    ...Object.keys(openOrderPretzels || {}),
+    ...Object.keys(workNeedPretzels || {}),
+  ]);
+  const out = {};
+  skus.forEach((sku) => {
+    const open = Math.max(0, Number(openOrderPretzels[sku]) || 0);
+    const delivered = Math.max(0, Number(deliveredPretzels[sku]) || 0);
+    const baked = Math.max(0, Number(bakedPretzels[sku]) || 0);
+    const bakedForOpen = Math.max(0, baked - delivered);
+    const work = Math.max(0, Number(workNeedPretzels[sku]) || 0);
+    const basis = Math.max(open, work);
+    const left = Math.max(0, basis - bakedForOpen);
+    if (left > 0) out[sku] = left;
+  });
+  return out;
+}
+
+/**
  * Prior-day completion cue. Only the previous calendar day counts.
  * The cue is display-only ("carried over from yesterday"); it is not
  * used when the schedule is computed. Summing every earlier log date
