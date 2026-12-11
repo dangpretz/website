@@ -695,9 +695,9 @@ export function isBufferName(value) {
   return /^buffer\b/i.test(String(value || '').trim());
 }
 
-// Christkindlmarkt orders are produced on their own. On-hand dough and
-// frozen stock are not applied to them. "Christkindl" in the customer
-// or location name is enough; the order row itself is not edited.
+// Christkindlmarkt orders are produced on their own. Unbaked dough is
+// not applied to them. Frozen pretzels still cover them. "Christkindl"
+// in the customer or location name is enough; the order row is not edited.
 export function isChristkindlCustomer(name) {
   return /christkindl/i.test(String(name || ''));
 }
@@ -2089,17 +2089,17 @@ export function attributeDeliveryCoverage({
 
       const fAvail = frozenLeft[key] || 0;
       const dAvail = doughLeft[key] || 0;
-      // Christkindl stays at full production. Skip it without consuming
-      // the stock, so the next customer order can use that dough.
-      const skipNet = isChristkindlCustomer(delivery.customer)
+      // Frozen still covers Christkindl. Unbaked dough does not, so a
+      // Christkindl line cannot take dough a customer order still needs.
+      const skipDough = isChristkindlCustomer(delivery.customer)
         || isChristkindlCustomer(delivery.location);
 
-      const frozenP = skipNet ? 0 : Math.min(fAvail, qty);
-      if (!skipNet) frozenLeft[key] = fAvail - frozenP;
+      const frozenP = Math.min(fAvail, qty);
+      frozenLeft[key] = fAvail - frozenP;
 
       const remainingAfterFrozen = qty - frozenP;
-      const doughP = skipNet ? 0 : Math.min(dAvail, remainingAfterFrozen);
-      if (!skipNet) doughLeft[key] = dAvail - doughP;
+      const doughP = skipDough ? 0 : Math.min(dAvail, remainingAfterFrozen);
+      if (!skipDough) doughLeft[key] = dAvail - doughP;
 
       const needShapeP = Math.max(0, qty - frozenP - doughP);
       // Shape-only deliveries skip BFP: the FOH bakes them fresh, so once

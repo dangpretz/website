@@ -7,6 +7,7 @@ import {
   BFP_MAX_LEAD,
   BFP_MIN_LEAD,
   DOUGH_AGE_FAIL_DAYS,
+  isBufferName,
   isChristkindlCustomer,
   isClosedDay,
   openProductionDates,
@@ -98,9 +99,38 @@ export function unbakedDoughLots({
   return lots;
 }
 
+function bakeCandidates({
+  shapeDate,
+  deliveryDate,
+  today = '',
+  doughLifeDays = DOUGH_AGE_FAIL_DAYS,
+  minLead = BFP_MIN_LEAD,
+  maxLead = BFP_MAX_LEAD,
+}) {
+  const shape = String(shapeDate || '').slice(0, 10);
+  const delivery = String(deliveryDate || '').slice(0, 10);
+  if (!shape || !delivery) return [];
+  const lifeEnd = addDays(shape, doughLifeDays);
+  const inLife = (day) => day >= shape
+    && day <= lifeEnd
+    && day < delivery
+    && (!today || day >= today);
+  const lead = openProductionDates(delivery, minLead, maxLead).filter(inLife);
+  if (lead.length) return lead;
+  const start = today && today > shape ? today : shape;
+  const days = [];
+  let cursor = start;
+  while (cursor && cursor <= lifeEnd && cursor < delivery) {
+    if (!isClosedDay(cursor)) days.push(cursor);
+    cursor = addDays(cursor, 1);
+  }
+  return days;
+}
+
 // Latest open day that is still before delivery and within dough life
-// (shape date through shape date + 6). Prefers a day that is under the
-// bake cap (16). Closed days are never returned.
+// (shape date through shape date + 6). A day already at its bake cap is
+// skipped so the bake rolls to the previous open day. Closed days are
+// never returned.
 export function bakeDateForLot({
   shapeDate,
   deliveryDate,
@@ -110,33 +140,32 @@ export function bakeDateForLot({
   maxLead = BFP_MAX_LEAD,
   bakesOnDay = null,
   dailyCap = 16,
+  capacityForDay = null,
 } = {}) {
-  const shape = String(shapeDate || '').slice(0, 10);
-  const delivery = String(deliveryDate || '').slice(0, 10);
-  if (!shape || !delivery) return '';
-  const lifeEnd = addDays(shape, doughLifeDays);
-  const inLife = (day) => day >= shape
-    && day <= lifeEnd
-    && day < delivery
-    && (!today || day >= today);
-  const lead = openProductionDates(delivery, minLead, maxLead).filter(inLife);
-  let candidates = lead;
-  if (!candidates.length) {
-    const start = today && today > shape ? today : shape;
-    const days = [];
-    let cursor = start;
-    while (cursor && cursor <= lifeEnd && cursor < delivery) {
-      if (!isClosedDay(cursor)) days.push(cursor);
-      cursor = addDays(cursor, 1);
-    }
-    candidates = days;
-  }
+  const candidates = bakeCandidates({
+    shapeDate, deliveryDate, today, doughLifeDays, minLead, maxLead,
+  });
   if (!candidates.length) return '';
-  if (bakesOnDay && dailyCap > 0) {
-    const open = candidates.filter((day) => (Number(bakesOnDay[day]) || 0) < dailyCap);
+  const capFor = (day) => {
+    if (typeof capacityForDay === 'function') {
+      const n = Number(capacityForDay(day));
+      if (n > 0) return n;
+    }
+    return dailyCap;
+  };
+  if (bakesOnDay) {
+    const open = candidates.filter((day) => (Number(bakesOnDay[day]) || 0) < capFor(day));
     if (open.length) return open[open.length - 1];
   }
   return candidates[candidates.length - 1];
+}
+
+// Every legal bake day for this lot, earliest first. schedulePool uses
+// the range so a full last day can roll backward instead of overfilling.
+export function bakeWindowForLot(args) {
+  const candidates = bakeCandidates(args || {});
+  if (!candidates.length) return null;
+  return { start: candidates[0], end: candidates[candidates.length - 1] };
 }
 
 // Pull pretzels already promised to an order out of the shared dough
@@ -161,9 +190,84 @@ export function releaseHeldDough(doughBalance, item) {
   return n;
 }
 
-// Net unbaked lots onto planner items, earliest delivery first.
-// Christkindl items are left untouched. BUFFER items stay in the line,
-// same as the frozen pass. Does not read or write a delivery record.
+function namesOf(item) {
+  const raw = item && (item.orders || item.customer);
+  return (Array.isArray(raw) ? raw : [raw])
+    .map((name) => String(name || '').trim())
+    .filter(Boolean);
+}
+
+function itemIsBuffer(item) {
+  const names = namesOf(item);
+  return names.length > 0 && names.every((name) => isBufferName(name));
+}
+
+// A same-day mix of Christkindl and a customer is two items. Only the
+// customer portion can take dough. Portions carry each customer's pretzels
+// because the merged row would otherwise hide the split.
+export function splitChristkindlItem(item) {
+  const portions = item && item.portions;
+  if (!portions || !portions.length) return [item];
+  const ck = portions.filter((row) => isChristkindlCustomer(row.customer));
+  const rest = portions.filter((row) => !isChristkindlCustomer(row.customer));
+  if (!ck.length || !rest.length) return [item];
+  const part = (rows) => ({
+    ...item,
+    orders: rows.map((row) => row.customer),
+    portions: rows,
+    shapeLeftP: rows.reduce((sum, row) => sum + (Number(row.shapePretzels) || 0), 0),
+    bfpLeftP: rows.reduce((sum, row) => sum + (Number(row.bfpPretzels) || 0), 0),
+    pretzels: rows.reduce((sum, row) => sum + (Number(row.shapePretzels) || 0), 0),
+    coveredBake: false,
+    doughLots: [],
+  });
+  return [part(rest), part(ck)];
+}
+
+function coverItem(item, queue, today) {
+  if (!item) return;
+  if (customersAreChristkindl(namesOf(item))) {
+    item.doughLots = [];
+    item.coveredBake = false;
+    return;
+  }
+  let left = Math.max(0, Number(item.shapeLeftP) || 0);
+  const used = [];
+  while (left > 0 && queue.length > 0 && queue[0].pretzels > 0) {
+    const head = queue[0];
+    const take = Math.min(left, head.pretzels);
+    head.pretzels -= take;
+    left -= take;
+    used.push({
+      lot: head.lot,
+      shapeDate: head.shapeDate,
+      pretzels: take,
+      extra: head.extra,
+    });
+    if (head.pretzels <= 0) queue.shift();
+  }
+  item.shapeLeftP = left;
+  item.doughLots = used;
+  item.coveredBake = false;
+  const covered = used.reduce((sum, row) => sum + row.pretzels, 0);
+  if (covered > 0 && left <= 0 && (Number(item.bfpLeftP) || 0) > 0) {
+    const shapeDate = used.map((row) => row.shapeDate).filter(Boolean).sort()[0];
+    const window = bakeWindowForLot({
+      shapeDate,
+      deliveryDate: item.deliveryDate,
+      today,
+    });
+    if (window) {
+      item.bfpWindow = window;
+      item.coveredBake = true;
+    }
+  }
+}
+
+// Net unbaked lots onto planner items. Customer orders first, earliest
+// delivery date first, then BUFFER. Christkindl is not netted. A fully
+// covered order keeps a bake window (not one pinned day) so schedulePool
+// can roll off a day that is already at 16 bakes.
 export function applyDoughCover(itemsBySku, lots, today) {
   const remaining = {};
   (lots || []).forEach((lot) => {
@@ -181,45 +285,61 @@ export function applyDoughCover(itemsBySku, lots, today) {
   });
 
   Object.keys(itemsBySku || {}).forEach((sku) => {
-    const queue = remaining[sku] || [];
+    const expanded = [];
     (itemsBySku[sku] || []).forEach((item) => {
-      if (!item) return;
-      const names = item.orders || item.customer;
-      if (customersAreChristkindl(names)) {
-        item.doughLots = [];
-        return;
-      }
-      let left = Math.max(0, Number(item.shapeLeftP) || 0);
-      const used = [];
-      while (left > 0 && queue.length > 0 && queue[0].pretzels > 0) {
-        const head = queue[0];
-        const take = Math.min(left, head.pretzels);
-        head.pretzels -= take;
-        left -= take;
-        used.push({
-          lot: head.lot,
-          shapeDate: head.shapeDate,
-          pretzels: take,
-          extra: head.extra,
-        });
-        if (head.pretzels <= 0) queue.shift();
-      }
-      item.shapeLeftP = left;
-      item.doughLots = used;
-      const covered = used.reduce((sum, row) => sum + row.pretzels, 0);
-      if (covered > 0 && left <= 0 && (Number(item.bfpLeftP) || 0) > 0) {
-        const shapeDate = used
-          .map((row) => row.shapeDate)
-          .filter(Boolean)
-          .sort()[0];
-        const bakeDate = bakeDateForLot({
-          shapeDate,
-          deliveryDate: item.deliveryDate,
-          today,
-        });
-        if (bakeDate) item.bfpWindow = { start: bakeDate, end: bakeDate };
-      }
+      splitChristkindlItem(item).forEach((part) => expanded.push(part));
     });
+    expanded.sort((a, b) => {
+      const bufferOrder = (itemIsBuffer(a) ? 1 : 0) - (itemIsBuffer(b) ? 1 : 0);
+      if (bufferOrder !== 0) return bufferOrder;
+      return String(a.deliveryDate || '').localeCompare(String(b.deliveryDate || ''));
+    });
+    itemsBySku[sku] = expanded;
+    const queue = remaining[sku] || [];
+    expanded.forEach((item) => coverItem(item, queue, today));
   });
   return itemsBySku;
+}
+
+// schedulePool calls this after the day walk. Covered bakes were held out
+// of the earliest-day pass. Each one lands on the latest open day in its
+// window that is still under that day's bake cap.
+export function finalizeCoveredBakes(sched, pool, {
+  today = '',
+  capacityForDay = null,
+  dailyCap = 16,
+} = {}) {
+  const plan = sched || {};
+  const bakesOnDay = {};
+  Object.keys(plan).forEach((day) => {
+    bakesOnDay[day] = (plan[day] || []).reduce((sum, item) => sum + (Number(item.batches) || 0), 0);
+  });
+  (pool || []).forEach((item) => {
+    if (!item || !(item.left > 0) || !item.coveredBake) return;
+    const shapeDate = (item.doughLots || [])
+      .map((lot) => lot.shapeDate)
+      .filter(Boolean)
+      .sort()[0];
+    const bakeDate = bakeDateForLot({
+      shapeDate,
+      deliveryDate: item.deliveryDate,
+      today,
+      bakesOnDay,
+      dailyCap,
+      capacityForDay,
+    });
+    if (!bakeDate) return;
+    const batches = item.left;
+    item.left = 0;
+    if (!plan[bakeDate]) plan[bakeDate] = [];
+    plan[bakeDate].push({
+      sku: item.sku,
+      batches,
+      deliveryDates: [item.deliveryDate],
+      orders: [...(item.orders || [])],
+      lots: item.doughLots || null,
+    });
+    bakesOnDay[bakeDate] = (bakesOnDay[bakeDate] || 0) + batches;
+  });
+  return plan;
 }

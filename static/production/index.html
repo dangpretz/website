@@ -1619,7 +1619,7 @@
     SHAPE_MIN_LEAD, SHAPE_MAX_LEAD, BFP_MIN_LEAD, BFP_MAX_LEAD,
     CLOSED_DAY_PRODUCTION,
     closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
-    relocateClosedMakeDay,
+    isChristkindlCustomer, relocateClosedMakeDay,
   } from '../../scripts/inventory.js?v=2026-12-11-dough-cover';
   import {
     WEEKLY_COUNT_SKUS,
@@ -1661,7 +1661,7 @@
   import { pretzelDeltaToAppend } from '../../scripts/stepper-delta.js?v=2026-12-09-stepper';
   import {
     applyDoughCover,
-    customersAreChristkindl,
+    finalizeCoveredBakes,
     holdCoveredDough,
     releaseHeldDough,
     unbakedDoughLots,
@@ -2536,11 +2536,15 @@
             const addShape = shapeDays.length > 0;
             const addBfp = !isShapeOnly && bfpDays.length > 0;
             if (!addShape && !addBfp) return;
-            if (!skuMap[key]) skuMap[key] = { shapePretzels: 0, bfpPretzels: 0, orders: [] };
-            if (addShape) skuMap[key].shapePretzels += q;
-            if (addBfp) skuMap[key].bfpPretzels += q;
+            if (!skuMap[key]) skuMap[key] = { portions: [] };
             const cust = delivery.customer || delivery.location || '?';
-            if (!skuMap[key].orders.includes(cust)) skuMap[key].orders.push(cust);
+            let portion = skuMap[key].portions.find(p => p.customer === cust);
+            if (!portion) {
+              portion = { customer: cust, shapePretzels: 0, bfpPretzels: 0 };
+              skuMap[key].portions.push(portion);
+            }
+            if (addShape) portion.shapePretzels += q;
+            if (addBfp) portion.bfpPretzels += q;
           });
         });
 
@@ -2555,19 +2559,32 @@
         // Drop closed days out of the lead window. The end is the latest
         // open day, so a 12/26 delivery bakes on 12/23 instead of 12/25.
         // If the window has no open day, this SKU is not pushed below.
+        // Christkindl is its own item so a same-day customer is not merged
+        // into one row that dough would then cover in part.
         const shapeDays = openProductionDates(delivDate, SHAPE_MIN_LEAD, SHAPE_MAX_LEAD);
         const bfpDays = openProductionDates(delivDate, BFP_MIN_LEAD, BFP_MAX_LEAD);
         if (!shapeDays.length && !bfpDays.length) return;
-        bySkuItems[sku].push({
-          sku, pretzels: data.shapePretzels, deliveryDate: delivDate,
-          orders: data.orders,
-          shapeWindow: { start: shapeDays[0] || bfpDays[0], end: shapeDays[shapeDays.length - 1] || bfpDays[bfpDays.length - 1] },
-          bfpWindow:   { start: bfpDays[0] || shapeDays[0], end: bfpDays[bfpDays.length - 1] || shapeDays[shapeDays.length - 1] },
-          shapeLeftP: data.shapePretzels, // remaining pretzel demand for shape
-          bfpLeftP:   data.bfpPretzels,   // remaining pretzel demand for BFP (zero for shape-only deliveries)
-          shapeLeft:  0,             // batches (filled in after pooling)
-          bfpLeft:    0,
-          batches:    0,             // display batch count (filled in after pooling)
+        const groups = [
+          data.portions.filter(p => !isChristkindlCustomer(p.customer)),
+          data.portions.filter(p => isChristkindlCustomer(p.customer)),
+        ];
+        groups.forEach((portions) => {
+          if (!portions.length) return;
+          const shapePretzels = portions.reduce((s, p) => s + p.shapePretzels, 0);
+          const bfpPretzels = portions.reduce((s, p) => s + p.bfpPretzels, 0);
+          if (!(shapePretzels > 0) && !(bfpPretzels > 0)) return;
+          bySkuItems[sku].push({
+            sku, pretzels: shapePretzels, deliveryDate: delivDate,
+            orders: portions.map(p => p.customer),
+            portions,
+            shapeWindow: { start: shapeDays[0] || bfpDays[0], end: shapeDays[shapeDays.length - 1] || bfpDays[bfpDays.length - 1] },
+            bfpWindow:   { start: bfpDays[0] || shapeDays[0], end: bfpDays[bfpDays.length - 1] || shapeDays[shapeDays.length - 1] },
+            shapeLeftP: shapePretzels,
+            bfpLeftP:   bfpPretzels,
+            shapeLeft:  0,
+            bfpLeft:    0,
+            batches:    0,
+          });
         });
       });
     }
@@ -2592,12 +2609,12 @@
     const latestInv = invReport.effective;
 
     // Frozen runs first: finished pretzels in freezer satisfy BOTH shape and BFP
-    // demand (they're already shaped AND baked). Christkindl is not netted.
+    // demand (they're already shaped AND baked). Christkindl still takes
+    // frozen. Unbaked dough is applied later and skips Christkindl.
     Object.entries(latestInv.frozen).forEach(([sku, pretzels]) => {
       if (!bySkuItems[sku] || !getBatchSize(sku)) return;
       let leftP = pretzels;
       for (const item of bySkuItems[sku]) {
-        if (customersAreChristkindl(item.orders)) continue;
         const take = Math.min(item.bfpLeftP, leftP);
         item.bfpLeftP   -= take;
         item.shapeLeftP  = Math.max(0, item.shapeLeftP - take); // frozen also covers shape
@@ -2606,10 +2623,9 @@
       }
     });
 
-    // Shaped dough, including extra batches, covers the earliest order for
-    // that product. The lot stays on the item. Christkindl is skipped.
-    // A full cover also pins the bake to a day before delivery and within
-    // 6 days of the shape date.
+    // Shaped dough, including extra batches, covers customer orders first,
+    // earliest due date first, then BUFFER. Christkindl is skipped. A full
+    // cover keeps a bake window so a day already at 16 bakes can roll back.
     const doughLots = unbakedDoughLots({
       productionLogs,
       doughQueue: invReport.doughQueue,
@@ -2728,6 +2744,7 @@
             window,
             orders: item.orders, pretzels: item.pretzels,
             doughLots: item.doughLots || null,
+            coveredBake: !!item.coveredBake,
             isOverdue: dfr.closed,
             morningPriority: dfr.morningPriority || window.start !== dfr.window.start,
             deferredTo: dfr.deferredTo,
@@ -2808,9 +2825,11 @@
         // day can bake what was shaped earlier. No shape or bake is placed.
         if (isClosedDay(dayStr)) continue;
 
-        // Eligible items: window includes today and still have work left
+        // Eligible items: window includes today and still have work left.
+        // A bake already covered by shaped dough waits until the day walk
+        // finishes, then lands on the latest day that is still under cap.
         const eligible = pool.filter(p =>
-          p.left > 0 && dayStr >= p.window.start && dayStr <= p.window.end
+          p.left > 0 && !p.coveredBake && dayStr >= p.window.start && dayStr <= p.window.end
         );
         if (eligible.length === 0) continue;
 
@@ -2915,6 +2934,12 @@
         if (dayItems.length > 0) {
           sched[dayStr] = type === 'bfp' ? sortPriorityCustomersFirst(dayItems) : dayItems;
         }
+      }
+      if (type === 'bfp') {
+        finalizeCoveredBakes(sched, pool, {
+          today: todayStr,
+          capacityForDay: (day) => getWorkers('bfp', day) * batchesPerWorker('bfp'),
+        });
       }
       return sched;
     }
