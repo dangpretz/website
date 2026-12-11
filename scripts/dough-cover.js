@@ -99,16 +99,7 @@ export function unbakedDoughLots({
   return lots;
 }
 
-// Sum every shape_done for a lot, including undo (negative batches) and
-// extra: 1, then let earlier bakes eat the oldest dough. An extra batch
-// is one batch, not a second copy of a regular batch. A morning bake does
-// not eat dough shaped that afternoon.
-export function netUnbakedLots({
-  productionLogs,
-  getBatchSize,
-  skuAliases = {},
-} = {}) {
-  const sizeOf = typeof getBatchSize === 'function' ? getBatchSize : (() => 0);
+function countCutoff(productionLogs, skuAliases) {
   const baselines = {};
   (productionLogs || []).forEach((row) => {
     if (!row || (row.action !== 'inventory' && row.action !== 'weekly_count')) return;
@@ -127,22 +118,20 @@ export function netUnbakedLots({
       if (!prev || ts >= prev) baselines[sku] = ts;
     });
   });
+  return baselines;
+}
+
+// Shape logs after the latest count, netted per lot. Undo rows reduce that
+// lot. An extra batch adds once. Bakes, ship-outs, transfers and sales are
+// not applied here — the inventory queue already did.
+function postCountShapeLots(productionLogs, skuAliases, getBatchSize) {
+  const sizeOf = typeof getBatchSize === 'function' ? getBatchSize : (() => 0);
+  const baselines = countCutoff(productionLogs, skuAliases);
   const events = (productionLogs || [])
-    .filter((row) => row && (row.action === 'shape_done' || row.action === 'bfp_done'))
+    .filter((row) => row && row.action === 'shape_done')
     .slice()
-    .sort((a, b) => String(a.timeStamp || '').localeCompare(String(b.timeStamp || ''))
-      || (a.action === 'bfp_done') - (b.action === 'bfp_done'));
+    .sort((a, b) => String(a.timeStamp || '').localeCompare(String(b.timeStamp || '')));
   const lots = [];
-  const touch = (sku, lot, shapeDate) => {
-    let bucket = lots.find((item) => item.sku === sku && item.lot === lot);
-    if (!bucket) {
-      bucket = {
-        sku, lot, shapeDate, pretzels: 0, extra: false,
-      };
-      lots.push(bucket);
-    }
-    return bucket;
-  };
   events.forEach((row) => {
     readCompletions(row).forEach((entry) => {
       const batches = Number(entry && entry.batches) || 0;
@@ -151,38 +140,80 @@ export function netUnbakedLots({
       const bs = sizeOf(sku);
       if (!sku || !bs) return;
       const ts = row.timeStamp || '';
-      if (baselines[sku] && ts && ts <= baselines[sku]) return;
-      const pretzels = batches * bs;
-      if (row.action === 'shape_done') {
-        const shapeDate = row.date || denverDate(ts);
-        const lot = row.lot || lotCodeFromDate(shapeDate);
-        const bucket = touch(sku, lot, shapeDate);
-        bucket.pretzels += pretzels;
-        if (entry.extra && pretzels > 0) bucket.extra = true;
-        return;
-      }
-      let left = pretzels;
-      if (left > 0) {
-        lots.filter((item) => item.sku === sku && item.pretzels > 0).forEach((item) => {
-          if (left <= 0) return;
-          const take = Math.min(item.pretzels, left);
-          item.pretzels -= take;
-          left -= take;
-        });
-        return;
-      }
-      // A negative bake puts dough back on that row's lot, or the newest lot.
-      const restore = -left;
+      const cutoff = baselines[sku];
+      if (cutoff && (!ts || ts <= cutoff)) return;
       const shapeDate = row.date || denverDate(ts);
       const lot = row.lot || lotCodeFromDate(shapeDate);
-      const bucket = touch(sku, lot, shapeDate);
-      bucket.pretzels += restore;
+      let bucket = lots.find((item) => item.sku === sku && item.lot === lot);
+      if (!bucket) {
+        bucket = {
+          sku, lot, shapeDate, pretzels: 0, extra: false, ts,
+        };
+        lots.push(bucket);
+      }
+      bucket.pretzels += batches * bs;
+      if (entry.extra && batches > 0) bucket.extra = true;
     });
   });
-  return lots.filter((item) => item.pretzels > 0).map((item) => ({
-    ...item,
-    pretzels: Math.round(item.pretzels),
-  }));
+  return lots.filter((item) => item.pretzels > 0);
+}
+
+// Lots still on hand. Quantities come from the inventory dough queue, which
+// is seeded by counts and already nets bakes, ship-outs, transfers and
+// sales. Lot labels come from summing shape logs after that count.
+export function netUnbakedLots({
+  productionLogs,
+  doughQueue,
+  getBatchSize,
+  skuAliases = {},
+} = {}) {
+  const shaped = postCountShapeLots(productionLogs, skuAliases, getBatchSize);
+  const queue = doughQueue || {};
+  const skus = new Set([
+    ...Object.keys(queue),
+    ...shaped.map((item) => item.sku),
+  ]);
+  const result = [];
+  skus.forEach((sku) => {
+    const piles = (queue[sku] || [])
+      .map((entry) => ({
+        ts: (entry && entry.ts) || '',
+        pretzels: Math.max(0, Number(entry && entry.pretzels) || 0),
+      }))
+      .filter((entry) => entry.pretzels > 0);
+    const onHand = piles.reduce((sum, entry) => sum + entry.pretzels, 0);
+    const mine = shaped.filter((item) => item.sku === sku);
+    const shapedTotal = mine.reduce((sum, item) => sum + item.pretzels, 0);
+    if (onHand > shapedTotal) {
+      const oldest = piles[0] || {};
+      const shapeDate = denverDate(oldest.ts);
+      result.push({
+        sku,
+        lot: lotCodeFromDate(shapeDate),
+        shapeDate,
+        pretzels: Math.round(onHand - shapedTotal),
+        extra: false,
+        ts: oldest.ts || '',
+      });
+      mine.forEach((item) => result.push({
+        ...item,
+        pretzels: Math.round(item.pretzels),
+      }));
+      return;
+    }
+    let need = onHand;
+    const suffix = [];
+    for (let i = mine.length - 1; i >= 0 && need > 0; i -= 1) {
+      const take = Math.min(mine[i].pretzels, need);
+      suffix.unshift({
+        ...mine[i],
+        pretzels: Math.round(take),
+      });
+      need -= take;
+    }
+    suffix.forEach((item) => result.push(item));
+  });
+  return result.filter((item) => item.pretzels > 0);
 }
 
 // The shape card's plan is scheduled work plus regular logs. Extra batches
@@ -266,7 +297,6 @@ export function bakeDateForLot({
       return used + need <= capFor(day);
     });
     if (fits.length) return fits[fits.length - 1];
-    if (need > 0) return '';
   }
   return candidates[candidates.length - 1];
 }
@@ -335,6 +365,7 @@ export function splitChristkindlItem(item) {
   if (groups.length < 2) return [item];
   return groups.map((rows) => ({
     ...item,
+    id: `${item.deliveryDate || ''}|${item.sku || ''}|${rows.map((row) => row.customer).join('+')}`,
     orders: rows.map((row) => row.customer),
     portions: rows,
     shapeLeftP: rows.reduce((sum, row) => sum + (Number(row.shapePretzels) || 0), 0),
@@ -465,6 +496,10 @@ export function finalizeCoveredBakes(sched, pool, {
       batches,
     });
     if (!bakeDate) return;
+    const capFor = typeof capacityForDay === 'function'
+      ? Number(capacityForDay(bakeDate)) || dailyCap
+      : dailyCap;
+    const overCapacity = (bakesOnDay[bakeDate] || 0) + batches > capFor;
     item.left = 0;
     if (!plan[bakeDate]) plan[bakeDate] = [];
     plan[bakeDate].push({
@@ -473,6 +508,8 @@ export function finalizeCoveredBakes(sched, pool, {
       deliveryDates: [item.deliveryDate],
       orders: [...(item.orders || [])],
       lots: item.doughLots || null,
+      overCapacity,
+      overloaded: overCapacity,
     });
     bakesOnDay[bakeDate] = (bakesOnDay[bakeDate] || 0) + batches;
   });

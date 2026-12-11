@@ -2632,6 +2632,7 @@
     // cover keeps a bake window so a day already at 16 bakes can roll back.
     const doughLots = netUnbakedLots({
       productionLogs,
+      doughQueue: invReport.doughQueue,
       getBatchSize,
       skuAliases,
     });
