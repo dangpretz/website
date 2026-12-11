@@ -1620,7 +1620,7 @@
     CLOSED_DAY_PRODUCTION,
     closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
     relocateClosedMakeDay,
-  } from '../../scripts/inventory.js?v=2026-12-11-extra';
+  } from '../../scripts/inventory.js?v=2026-12-11-dough-cover';
   import {
     WEEKLY_COUNT_SKUS,
     caseSizeForCount,
@@ -1654,10 +1654,18 @@
     packDateSet,
     packoutPretzels,
     packsForSku,
+    pendingBakeQuantities,
     priorCompletions,
     shipOnlyCards,
-  } from '../../scripts/bfp-pack.js?v=2026-12-09-packout';
+  } from '../../scripts/bfp-pack.js?v=2026-12-11-dough-cover';
   import { pretzelDeltaToAppend } from '../../scripts/stepper-delta.js?v=2026-12-09-stepper';
+  import {
+    applyDoughCover,
+    customersAreChristkindl,
+    holdCoveredDough,
+    releaseHeldDough,
+    unbakedDoughLots,
+  } from '../../scripts/dough-cover.js?v=2026-12-11-dough-cover';
   import {
     bakeExtraLogRow,
     boxesToBatches,
@@ -2580,14 +2588,16 @@
     // deliveries, not just today's BFP work. The previous "subtract shape_done from
     // shape demand, subtract bfp_done from bfp demand" treated the two flows as
     // parallel when they're actually sequential (shape→bfp→frozen→delivered).
-    const latestInv = getEffectiveInventory();
+    const invReport = getInventoryReportLocal();
+    const latestInv = invReport.effective;
 
     // Frozen runs first: finished pretzels in freezer satisfy BOTH shape and BFP
-    // demand (they're already shaped AND baked).
+    // demand (they're already shaped AND baked). Christkindl is not netted.
     Object.entries(latestInv.frozen).forEach(([sku, pretzels]) => {
       if (!bySkuItems[sku] || !getBatchSize(sku)) return;
       let leftP = pretzels;
       for (const item of bySkuItems[sku]) {
+        if (customersAreChristkindl(item.orders)) continue;
         const take = Math.min(item.bfpLeftP, leftP);
         item.bfpLeftP   -= take;
         item.shapeLeftP  = Math.max(0, item.shapeLeftP - take); // frozen also covers shape
@@ -2596,16 +2606,16 @@
       }
     });
 
-    // Cold-ferment runs second: shaped dough only satisfies shape demand.
-    Object.entries(latestInv.coldFerment).forEach(([sku, pretzels]) => {
-      if (!bySkuItems[sku] || !getBatchSize(sku)) return;
-      let leftP = pretzels;
-      for (const item of bySkuItems[sku]) {
-        const take = Math.min(item.shapeLeftP, leftP);
-        item.shapeLeftP -= take; leftP -= take;
-        if (leftP <= 0) break;
-      }
+    // Shaped dough, including extra batches, covers the earliest order for
+    // that product. The lot stays on the item. Christkindl is skipped.
+    // A full cover also pins the bake to a day before delivery and within
+    // 6 days of the shape date.
+    const doughLots = unbakedDoughLots({
+      productionLogs,
+      doughQueue: invReport.doughQueue,
+      skuAliases,
     });
+    applyDoughCover(bySkuItems, doughLots, todayStr);
 
     // Pool remaining pretzel demand per SKU, ceil ONCE to get total batches needed,
     // then distribute back to deliveries FIFO. This prevents the per-delivery ceiling
@@ -2717,6 +2727,7 @@
             sku: item.sku, left: item.bfpLeft, deliveryDate: item.deliveryDate,
             window,
             orders: item.orders, pretzels: item.pretzels,
+            doughLots: item.doughLots || null,
             isOverdue: dfr.closed,
             morningPriority: dfr.morningPriority || window.start !== dfr.window.start,
             deferredTo: dfr.deferredTo,
@@ -2761,6 +2772,9 @@
         Object.entries(ctx.initialDough || {}).forEach(([sku, n]) => {
           doughBalance[sku] = Number(n) || 0;
         });
+        // Dough already matched to an order stays out of the shared balance
+        // until that order's bake day. Christkindl does not draw it down.
+        holdCoveredDough(doughBalance, pool);
       }
 
       for (let i = 0; i < lookahead; i++) {
@@ -2829,20 +2843,30 @@
         for (const a of ranked) {
           if (cap <= 0) break;
           let take = Math.min(a.left, cap);
+          const poolItem = pool.find(p => p.sku === a.sku && p.deliveryDate === a.deliveryDate);
+          const held = (type === 'bfp' && ctx && poolItem && !poolItem.heldReleased)
+            ? (Number(poolItem.heldPretzels) || 0)
+            : 0;
 
           // BFP dough constraint: cap take by available dough for this SKU.
-          // Overdue AND morning-priority items bypass — visibility of the
-          // deadline beats the dough model (the decrement below is floored).
+          // Dough held for this order counts. Overdue AND morning-priority
+          // items bypass — visibility of the deadline beats the dough model.
           if (type === 'bfp' && ctx && !a.isOverdue && !a.morningPriority) {
             const bs = getBatchSize(a.sku);
-            const doughBatches = bs > 0 ? Math.floor((doughBalance[a.sku] || 0) / bs) : 0;
+            const doughBatches = bs > 0
+              ? Math.floor(((doughBalance[a.sku] || 0) + held) / bs)
+              : 0;
             take = Math.min(take, doughBatches);
             if (take <= 0) continue; // no dough — defer this item to a later day
           }
 
-          // Mutate pool item
-          const poolItem = pool.find(p => p.sku === a.sku && p.deliveryDate === a.deliveryDate);
+          // Mutate pool item. Release the hold only once we actually bake it.
           if (poolItem) poolItem.left -= take;
+          if (held > 0) releaseHeldDough(doughBalance, poolItem);
+          const lotStamp = (poolItem && poolItem.doughLots && !poolItem.lotsPlaced)
+            ? poolItem.doughLots
+            : null;
+          if (poolItem && lotStamp) poolItem.lotsPlaced = true;
 
           // Decrement dough balance for BFP (capped so it never goes negative
           // even if an overdue item bypassed the constraint)
@@ -2864,6 +2888,9 @@
               existing.deferredTo = a.deferredTo;
             }
             a.orders.forEach(o => { if (!existing.orders.includes(o)) existing.orders.push(o); });
+            if (lotStamp && lotStamp.length) {
+              existing.lots = (existing.lots || []).concat(lotStamp);
+            }
           } else {
             dayItems.push({
               sku: a.sku, batches: take,
@@ -2874,6 +2901,7 @@
               morningPriority: !!a.morningPriority,
               deferredTo: a.deferredTo || null,
               orders: [...a.orders],
+              lots: lotStamp && lotStamp.length ? lotStamp : null,
             });
           }
           cap -= take;
@@ -4498,18 +4526,56 @@
       </div>`;
     }
     const ordersForDay = staffOrders(dateStr);
-    const bakeNeed = new Map();
+    const openOrderPretzels = {};
     ordersForDay.forEach((order) => {
       order.lines.forEach((line) => {
-        bakeNeed.set(line.sku, (bakeNeed.get(line.sku) || 0) + linePack(line).pretzels);
+        const n = linePack(line).pretzels;
+        if (n > 0) openOrderPretzels[line.sku] = (openOrderPretzels[line.sku] || 0) + n;
       });
     });
-    // A full batch the planner added on top of the orders stays on the list.
+    const bakedPretzels = {};
+    (((productionState[dateStr] || {}).bfpDone) || []).forEach((row) => {
+      const bs = getBatchSize(row.sku) || 0;
+      const n = Math.round((Number(row.batches) || 0) * bs);
+      if (!row.sku || !n) return;
+      bakedPretzels[row.sku] = (bakedPretzels[row.sku] || 0) + n;
+    });
+    const deliveredPretzels = {};
+    allDeliveries.forEach((deliv) => {
+      if (!deliv || deliv.date !== dateStr) return;
+      if (!['delivered', 'picked_up'].includes(deliv.status)) return;
+      let items = [];
+      if (Array.isArray(deliv.lineItems)) items = deliv.lineItems;
+      else {
+        try { items = JSON.parse(deliv.lineItems || '[]'); } catch (err) { items = []; }
+      }
+      if (!Array.isArray(items)) return;
+      items.forEach((line) => {
+        let sku = line && line.sku ? String(line.sku).trim() : '';
+        if (sku && skuAliases[sku]) sku = skuAliases[sku];
+        if (!sku) return;
+        const n = packoutPretzels({
+          caseCount: line.caseCount,
+          caseSize: line.caseSize,
+          qty: line.quantity || line.qty,
+        }, getCaseSize(sku));
+        if (n > 0) deliveredPretzels[sku] = (deliveredPretzels[sku] || 0) + n;
+      });
+    });
+    const workNeedPretzels = {};
     staffWorkItems('bfp', dateStr).forEach((item) => {
       if (item.shipOnly) return;
-      const scheduled = Math.max(0, Math.round(item.origP));
-      if (scheduled > (bakeNeed.get(item.sku) || 0)) bakeNeed.set(item.sku, scheduled);
+      const bs = getBatchSize(item.sku) || 0;
+      const needP = Math.max(0, Math.round((Number(item.needBatches) || 0) * bs));
+      if (needP > (workNeedPretzels[item.sku] || 0)) workNeedPretzels[item.sku] = needP;
     });
+    const pendingBake = pendingBakeQuantities({
+      openOrderPretzels,
+      bakedPretzels,
+      deliveredPretzels,
+      workNeedPretzels,
+    });
+    const bakeNeed = new Map(Object.entries(pendingBake));
     const bakeHasExtras = Object.values(extrasFor('bfp', dateStr)).some((n) => n > 0.01);
     const bake = bakeNeed.size
       ? [...bakeNeed.entries()].map(([sku, pretzels]) => `<p class="bake-line">${esc(skuDisplayName(sku))} · ${pretzels}</p>`).join('')

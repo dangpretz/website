@@ -7,6 +7,7 @@ import {
   packDateSet,
   packoutPretzels,
   packsForSku,
+  pendingBakeQuantities,
   previousCalendarDay,
   priorCompletions,
   shipOnlyCards,
@@ -298,6 +299,48 @@ describe('prior-day completion cue', () => {
     assert.equal(priorBySku[BBK], 1);
     assert.equal(priorLatestDate[PLAIN], '2026-12-07');
     assert.equal(Object.hasOwn(priorBySku, SPICY), false);
+  });
+});
+
+describe('pending bake list', () => {
+  const MUSTACHE = '10oz mustache';
+
+  it('drops a bake that was logged and whose order was delivered', () => {
+    // 2 batches × 48 = 96. The done card's workload is 96, but need is 0
+    // because the order already left. It must not stay on the pending list.
+    assert.deepEqual(pendingBakeQuantities({
+      openOrderPretzels: {},
+      bakedPretzels: { [MUSTACHE]: 96 },
+      deliveredPretzels: { [MUSTACHE]: 96 },
+      workNeedPretzels: {},
+    }), {});
+  });
+
+  it('drops a logged bake even when the order is still on the open list', () => {
+    assert.deepEqual(pendingBakeQuantities({
+      openOrderPretzels: { [MUSTACHE]: 96 },
+      bakedPretzels: { [MUSTACHE]: 96 },
+      deliveredPretzels: {},
+      workNeedPretzels: { [MUSTACHE]: 96 },
+    }), {});
+  });
+
+  it('keeps an order that has not been baked, and does not reuse a delivered bake', () => {
+    assert.deepEqual(pendingBakeQuantities({
+      openOrderPretzels: { [MUSTACHE]: 96 },
+      bakedPretzels: { [MUSTACHE]: 96 },
+      deliveredPretzels: { [MUSTACHE]: 96 },
+      workNeedPretzels: { [MUSTACHE]: 96 },
+    }), { [MUSTACHE]: 96 });
+  });
+
+  it('keeps a bake the planner added on top of the order', () => {
+    assert.deepEqual(pendingBakeQuantities({
+      openOrderPretzels: { [MUSTACHE]: 96 },
+      bakedPretzels: {},
+      deliveredPretzels: {},
+      workNeedPretzels: { [MUSTACHE]: 144 },
+    }), { [MUSTACHE]: 144 });
   });
 });
 

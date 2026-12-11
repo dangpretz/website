@@ -55,6 +55,8 @@ export const DOUGH_AGE_FAIL_DAYS = 6; // red banner — discard or use today
 export const CLOSED_DAYS = [
   '2026-12-24', // Christmas Eve
   '2026-12-25', // Christmas Day
+  // New Year's Eve is likely closed. Delete this one line to open the day.
+  '2026-12-31',
   '2027-01-01', // New Year's Day
 ];
 
@@ -691,6 +693,13 @@ export function isClosedDay(date) {
 // "BUFFER", "BUFFER - internal stock". Not "Buffalo".
 export function isBufferName(value) {
   return /^buffer\b/i.test(String(value || '').trim());
+}
+
+// Christkindlmarkt orders are produced on their own. On-hand dough and
+// frozen stock are not applied to them. "Christkindl" in the customer
+// or location name is enough; the order row itself is not edited.
+export function isChristkindlCustomer(name) {
+  return /christkindl/i.test(String(name || ''));
 }
 
 export function isBufferLine(order, line) {
@@ -2080,13 +2089,17 @@ export function attributeDeliveryCoverage({
 
       const fAvail = frozenLeft[key] || 0;
       const dAvail = doughLeft[key] || 0;
+      // Christkindl stays at full production. Skip it without consuming
+      // the stock, so the next customer order can use that dough.
+      const skipNet = isChristkindlCustomer(delivery.customer)
+        || isChristkindlCustomer(delivery.location);
 
-      const frozenP = Math.min(fAvail, qty);
-      frozenLeft[key] = fAvail - frozenP;
+      const frozenP = skipNet ? 0 : Math.min(fAvail, qty);
+      if (!skipNet) frozenLeft[key] = fAvail - frozenP;
 
       const remainingAfterFrozen = qty - frozenP;
-      const doughP = Math.min(dAvail, remainingAfterFrozen);
-      doughLeft[key] = dAvail - doughP;
+      const doughP = skipNet ? 0 : Math.min(dAvail, remainingAfterFrozen);
+      if (!skipNet) doughLeft[key] = dAvail - doughP;
 
       const needShapeP = Math.max(0, qty - frozenP - doughP);
       // Shape-only deliveries skip BFP: the FOH bakes them fresh, so once
