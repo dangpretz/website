@@ -1359,6 +1359,20 @@
     .order-total { font: 800 18px/1.3 'Manrope', sans-serif; margin-top: 2px; }
     .order-line { font-size: 16px; }
     .more-menu > summary { min-height: 48px; font-size: 16px; }
+    .staff-extra-btn {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; min-height: 56px; margin: 8px 0 4px; padding: 12px 14px;
+      background: #fff; color: var(--dark); border: none; border-radius: 14px;
+      font: 800 18px/1.3 'Manrope', sans-serif; cursor: pointer;
+    }
+    .staff-extra-btn:active { background: #f3f3f3; }
+    .extra-sku-btn {
+      display: block; width: 100%; min-height: 56px; margin-top: 8px; padding: 12px 14px;
+      text-align: left; background: #fff; color: var(--dark);
+      border: 1.5px solid var(--gray-2); border-radius: 14px;
+      font: 800 18px/1.3 'Manrope', sans-serif; cursor: pointer;
+    }
+    .extra-sku-btn:active { background: #f3f3f3; }
   </style>
 </head>
 <body>
@@ -1600,12 +1614,13 @@
     resolveDeliveries, resolveProductionLogs,
     getInventoryReport, attributeDeliveryCoverage,
     scheduleCheese, scheduleDip, dipDeferTo,
-    isShapeOnlyDelivery, hideOrderDrivenDipCard, hideCheeseWalkInMetrics, isDiscontinuedDipSku, isDiscontinuedPretzelSku, unmappedDipSkus, SKU_NAMES_ES,
+    isShapeOnlyDelivery, hideOrderDrivenDipCard, hideCheeseWalkInMetrics, isDiscontinuedDipSku,     isDiscontinuedPretzelSku, unmappedDipSkus, SKU_NAMES_ES,
+    bagsPerCaseFor,
     SHAPE_MIN_LEAD, SHAPE_MAX_LEAD, BFP_MIN_LEAD, BFP_MAX_LEAD,
     CLOSED_DAY_PRODUCTION,
     closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
     relocateClosedMakeDay,
-  } from '../../scripts/inventory.js?v=2026-12-10-ship-out';
+  } from '../../scripts/inventory.js?v=2026-12-11-extra';
   import {
     WEEKLY_COUNT_SKUS,
     caseSizeForCount,
@@ -1643,6 +1658,13 @@
     shipOnlyCards,
   } from '../../scripts/bfp-pack.js?v=2026-12-09-packout';
   import { pretzelDeltaToAppend } from '../../scripts/stepper-delta.js?v=2026-12-09-stepper';
+  import {
+    bakeExtraLogRow,
+    boxesToBatches,
+    doughExtraLogRow,
+    extraBatchesBySku,
+    pretzelsToBatches,
+  } from '../../scripts/staff-extra.js?v=2026-12-11-extra';
   import {
     BOH_TASKS,
     completionKey,
@@ -1860,6 +1882,8 @@
   let extraType = null, extraDate = null;
   // extraValuePretzels = current pretzel count in the extra sheet's input (not batches)
   let extraValuePretzels = 0;
+  // Crew extra flow: null, or { type, date, step: 'pick'|'qty', sku, qty }.
+  let staffExtraUi = null;
 
   // ─── i18n ─────────────────────────────────────────────────────────────────
   // Language source of truth (priority): ?lang= URL param > localStorage >
@@ -4026,7 +4050,8 @@
 
   function renderStaffBatchRow(type, dateStr, d) {
     const bs = getBatchSize(d.sku) || 1;
-    const made = Math.max(0, Math.round(getCurrentPretzels(type, dateStr, d.sku) / bs));
+    const extra = extrasFor(type, dateStr)[d.sku] || 0;
+    const made = Math.max(0, Math.round((getCurrentPretzels(type, dateStr, d.sku) / bs) - extra));
     const total = Math.max(0, Math.round(d.totalBatches));
     const key = `${type}|${dateStr}|${d.sku}`;
     return renderBatchGoal({
@@ -4122,11 +4147,7 @@
   }
 
   function bagsInCase(sku) {
-    const cfg = skuConfig[sku] || {};
-    const count = Number(cfg.bagsPerCase) || 0;
-    const each = Number(cfg.pretzelsPerBag) || 0;
-    if (count > 0 && each > 0) return { count, each };
-    return null;
+    return bagsPerCaseFor(sku, skuConfig);
   }
 
   function linePack(line) {
@@ -4289,7 +4310,160 @@
     </section>`;
   }
 
+  function extrasFor(type, dateStr) {
+    return extraBatchesBySku(productionLogs, {
+      action: type === 'shape' ? 'shape_done' : 'bfp_done',
+      date: dateStr,
+      aliases: skuAliases,
+    });
+  }
+
+  // Scheduled rows stay the scheduled goal. Extra batches are listed
+  // under the list instead of becoming another "Hoy: N tandas" card.
+  function staffWorkItems(type, dateStr) {
+    const extras = extrasFor(type, dateStr);
+    return buildWorkerItems(type, dateStr).map((d) => {
+      const extra = extras[d.sku] || 0;
+      if (Math.abs(extra) < 0.01) return d;
+      const bs = getBatchSize(d.sku) || 1;
+      const madeBatches = d.madeBatches - extra;
+      const totalBatches = d.totalBatches - extra;
+      return {
+        ...d,
+        madeBatches,
+        totalBatches,
+        origP: Math.round(Math.max(0, totalBatches) * bs),
+        madeP: Math.round(Math.max(0, madeBatches) * bs),
+      };
+    }).filter((d) => d.shipOnly || d.needBatches > 0.01 || d.madeBatches > 0.01);
+  }
+
+  function extraSkuList() {
+    return allProductionSkus().filter((sku) => (
+      !DIP_CONFIG[sku]
+      && !LIFECYCLELESS_SKUS.has(sku)
+      && getBatchSize(sku) > 0
+      && !isDiscontinuedPretzelSku(sku)
+    ));
+  }
+
+  function extraCount(n, one, many) {
+    const word = n === 1 ? one : many;
+    return `${n} ${word}`;
+  }
+
+  function renderExtraEntries(type, dateStr) {
+    const extras = extrasFor(type, dateStr);
+    return Object.entries(extras).filter(([, batches]) => batches > 0.01).map(([sku, batches]) => {
+      const bs = getBatchSize(sku) || 0;
+      const cs = getCaseSize(sku) || 0;
+      const pretzels = Math.round(batches * bs);
+      const bags = bagsPerCaseFor(sku, skuConfig);
+      let line;
+      if (type === 'shape') {
+        const n = Math.max(1, Math.round(batches));
+        line = tx(
+          `${extraCount(n, 'tanda extra', 'tandas extra')} · ${pretzels} pretzels`,
+          `${extraCount(n, 'extra batch', 'extra batches')} · ${pretzels} pretzels`,
+        );
+      } else if (cs > 0) {
+        const boxes = Math.max(1, Math.round(pretzels / cs));
+        const bagBit = bags
+          ? tx(
+            ` · ${bags.count} bolsas de ${bags.each} por caja`,
+            ` · ${bags.count} bags of ${bags.each} per box`,
+          )
+          : '';
+        line = tx(
+          `${extraCount(boxes, 'caja extra', 'cajas extra')} · ${pretzels} pretzels${bagBit}`,
+          `${extraCount(boxes, 'extra box', 'extra boxes')} · ${pretzels} pretzels${bagBit}`,
+        );
+      } else {
+        line = tx(`${pretzels} pretzels extra`, `${pretzels} extra pretzels`);
+      }
+      return `<article class="sku-card" data-extra-entry="${esc(sku)}">
+        <p class="sku-name">${esc(skuDisplayName(sku))}</p>
+        <p class="goal-sub">${esc(line)}</p>
+        <details class="more-menu">
+          <summary>···</summary>
+          <button type="button" class="undo-action" data-extra-undo data-type="${esc(type)}" data-date="${esc(dateStr)}" data-sku="${esc(sku)}">${esc(tx('Deshacer', 'Undo'))}</button>
+        </details>
+      </article>`;
+    }).join('');
+  }
+
+  function renderExtraPick(type) {
+    const title = tx('Elige el producto', 'Pick the product');
+    const buttons = extraSkuList().map((sku) => (
+      `<button type="button" class="extra-sku-btn" data-extra-sku="${esc(sku)}">${esc(skuDisplayName(sku))}</button>`
+    )).join('');
+    return `<section class="sku-card" id="staff-extra-panel">
+      <p class="sku-name">${esc(title)}</p>
+      ${buttons}
+      <button type="button" class="text-action" data-extra-cancel>${esc(tx('Cancelar', 'Cancel'))}</button>
+    </section>`;
+  }
+
+  function renderExtraQty(type) {
+    const sku = staffExtraUi.sku;
+    const qty = staffExtraUi.qty;
+    const bs = getBatchSize(sku) || 0;
+    const cs = getCaseSize(sku) || 0;
+    const bags = type === 'bfp' ? bagsPerCaseFor(sku, skuConfig) : null;
+    let hint = '';
+    let total = '';
+    let bagLine = '';
+    if (type === 'shape') {
+      hint = tx(`1 tanda = ${bs} pretzels`, `1 batch = ${bs} pretzels`);
+      total = tx(`${qty * bs} pretzels`, `${qty * bs} pretzels`);
+    } else if (cs > 0) {
+      hint = tx(`${cs} pretzels por caja`, `${cs} pretzels per box`);
+      total = tx(
+        `${extraCount(qty, 'caja', 'cajas')} · ${qty * cs} pretzels`,
+        `${extraCount(qty, 'box', 'boxes')} · ${qty * cs} pretzels`,
+      );
+      if (bags) {
+        bagLine = tx(
+          `${bags.count} bolsas de ${bags.each} por caja`,
+          `${bags.count} bags of ${bags.each} per box`,
+        );
+      }
+    } else {
+      hint = bs ? tx(`1 tanda = ${bs} pretzels`, `1 batch = ${bs} pretzels`) : '';
+      total = tx(`${qty} pretzels`, `${qty} pretzels`);
+    }
+    return `<section class="sku-card" id="staff-extra-panel">
+      <p class="sku-name">${esc(skuDisplayName(sku))}</p>
+      <p class="goal-sub">${esc(hint)}</p>
+      <div class="n-step">
+        <button type="button" data-extra-n="-1" aria-label="${esc(tx('Menos', 'Less'))}">−</button>
+        <span class="n-val" data-extra-qty>${qty}</span>
+        <button type="button" data-extra-n="1" aria-label="${esc(tx('Más', 'More'))}">+</button>
+      </div>
+      <p class="goal-sub">${esc(total)}</p>
+      ${bagLine ? `<p class="goal-sub">${esc(bagLine)}</p>` : ''}
+      <button type="button" class="primary-action" data-extra-save>${esc(tx('Guardar', 'Save'))}</button>
+      <button type="button" class="text-action" data-extra-back>${esc(tx('Atrás', 'Back'))}</button>
+    </section>`;
+  }
+
+  function renderStaffExtraBlock(type, dateStr) {
+    const entries = renderExtraEntries(type, dateStr);
+    const open = staffExtraUi && staffExtraUi.type === type && staffExtraUi.date === dateStr;
+    if (open && staffExtraUi.step === 'qty' && staffExtraUi.sku) {
+      return `${entries}${renderExtraQty(type)}`;
+    }
+    if (open) return `${entries}${renderExtraPick(type)}`;
+    const label = type === 'shape'
+      ? tx('+ Agregar tandas extra', '+ Add extra batches')
+      : tx('+ Agregar horneado extra', '+ Add extra baked');
+    return `${entries}<button type="button" class="staff-extra-btn" data-staff-extra data-type="${esc(type)}" data-date="${esc(dateStr)}">${esc(label)}</button>`;
+  }
+
   function renderStaffDay(type, dateStr) {
+    if (staffExtraUi && (staffExtraUi.type !== type || staffExtraUi.date !== dateStr)) {
+      staffExtraUi = null;
+    }
     const cleaning = renderStaffCleaning(type, dateStr);
     const banners = missedBakeBanners();
     if (type === 'shape') {
@@ -4300,13 +4474,14 @@
       const reopen = countCard
         ? `<button type="button" class="text-action" data-show-count style="color:#fff">${esc(tx('Conteo de la semana', 'Weekly count'))}</button>`
         : '';
-      const items = buildWorkerItems('shape', dateStr).filter((d) => !DIP_CONFIG[d.sku]);
+      const items = staffWorkItems('shape', dateStr).filter((d) => !DIP_CONFIG[d.sku]);
       const rows = items.map((d) => renderStaffBatchRow('shape', dateStr, d)).join('');
       const cheese = renderCheeseStaffRow(dateStr);
       const cheeseCount = cheeseGoal(dateStr);
       const totalBatches = items.reduce((sum, item) => sum + Math.max(0, Math.round(item.totalBatches)), 0)
         + (cheeseCount ? cheeseCount.total : 0);
-      const empty = (!rows && !cheese)
+      const hasExtras = Object.values(extrasFor('shape', dateStr)).some((n) => n > 0.01);
+      const empty = (!rows && !cheese && !hasExtras)
         ? `<p class="staff-empty">${esc(tx('Nada que formar hoy', 'Nothing to shape today'))}</p>`
         : '';
       const totalLine = totalBatches > 0
@@ -4316,6 +4491,7 @@
         ${banners}${reopen}
         <h2 class="staff-h">${esc(tx('Hoy', 'Today'))}</h2>
         ${totalLine}${empty}${rows}${cheese}
+        ${renderStaffExtraBlock('shape', dateStr)}
         <h2 class="staff-h">${esc(tx('Ingredientes de hoy', "Today's ingredients"))}</h2>
         ${renderDayScan(dateStr)}
         ${cleaning}
@@ -4329,14 +4505,15 @@
       });
     });
     // A full batch the planner added on top of the orders stays on the list.
-    buildWorkerItems('bfp', dateStr).forEach((item) => {
+    staffWorkItems('bfp', dateStr).forEach((item) => {
       if (item.shipOnly) return;
       const scheduled = Math.max(0, Math.round(item.origP));
       if (scheduled > (bakeNeed.get(item.sku) || 0)) bakeNeed.set(item.sku, scheduled);
     });
+    const bakeHasExtras = Object.values(extrasFor('bfp', dateStr)).some((n) => n > 0.01);
     const bake = bakeNeed.size
       ? [...bakeNeed.entries()].map(([sku, pretzels]) => `<p class="bake-line">${esc(skuDisplayName(sku))} · ${pretzels}</p>`).join('')
-      : `<p class="staff-empty">${esc(tx('Nada que hornear', 'Nothing to bake'))}</p>`;
+      : (bakeHasExtras ? '' : `<p class="staff-empty">${esc(tx('Nada que hornear', 'Nothing to bake'))}</p>`);
     const orders = ordersForDay.map((order) => renderOrderCard(order)).join('');
     const orderEmpty = orders
       ? ''
@@ -4346,6 +4523,7 @@
       <h2 class="staff-h">${esc(tx('Hornear hoy', 'Bake today'))}</h2>
       ${doughAgeLines()}
       ${bake}
+      ${renderStaffExtraBlock('bfp', dateStr)}
       <h2 class="staff-h">${esc(tx('Pedidos de hoy', "Today's orders"))}</h2>
       <p class="staff-note">${esc(tx('Escribe el cliente y la fecha en cada caja', 'Write the customer and the date on each box'))}</p>
       ${orderEmpty}${orders}
@@ -5954,6 +6132,49 @@
     render();
   }
 
+  function staffExtraBatches() {
+    if (!staffExtraUi || !staffExtraUi.sku) return 0;
+    const { type, sku, qty } = staffExtraUi;
+    const bs = getBatchSize(sku);
+    const cs = getCaseSize(sku);
+    if (type === 'shape') return qty > 0 ? qty : 0;
+    if (cs > 0) return boxesToBatches(qty, cs, bs);
+    return pretzelsToBatches(qty, bs);
+  }
+
+  async function saveStaffExtra() {
+    const ui = staffExtraUi;
+    if (!ui || !ui.sku) return;
+    const batches = staffExtraBatches();
+    if (!(batches > 0)) return;
+    const workers = getWorkers(ui.type, ui.date);
+    const row = ui.type === 'shape'
+      ? doughExtraLogRow({ date: ui.date, sku: ui.sku, batches, workers })
+      : bakeExtraLogRow({ date: ui.date, sku: ui.sku, batches, workers });
+    await appendLog(PRODUCTION_LOG, row);
+    const savedSku = ui.sku;
+    staffExtraUi = null;
+    await loadProduction();
+    schedule = buildOptimalSchedule();
+    render();
+    const entry = [...document.querySelectorAll('[data-extra-entry]')]
+      .find((el) => el.dataset.extraEntry === savedSku);
+    if (entry) entry.scrollIntoView({ block: 'center' });
+  }
+
+  async function undoStaffExtra(type, dateStr, sku) {
+    const batches = extrasFor(type, dateStr)[sku] || 0;
+    if (!(batches > 0.01)) return;
+    const workers = getWorkers(type, dateStr);
+    const row = type === 'shape'
+      ? doughExtraLogRow({ date: dateStr, sku, batches: -batches, workers })
+      : bakeExtraLogRow({ date: dateStr, sku, batches: -batches, workers });
+    await appendLog(PRODUCTION_LOG, row);
+    await loadProduction();
+    schedule = buildOptimalSchedule();
+    render();
+  }
+
   async function logShapeBatches(dateStr, sku, count) {
     const n = Math.max(1, Number(count) || 1);
     for (let i = 0; i < n; i += 1) {
@@ -6296,6 +6517,7 @@
   }
 
   function render() {
+    if (viewMode === 'week') staffExtraUi = null;
     updateNav();
 
     // Overdue / past-window work is no longer a separate banner — those cards
@@ -6795,6 +7017,80 @@
           btn.dataset.busy = '0';
           showStepperError();
         }
+      });
+    });
+    document.querySelectorAll('[data-staff-extra]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        staffExtraUi = {
+          type: btn.dataset.type,
+          date: btn.dataset.date,
+          step: 'pick',
+          sku: '',
+          qty: 1,
+        };
+        render();
+        const panel = document.getElementById('staff-extra-panel');
+        if (panel) panel.scrollIntoView({ block: 'start' });
+      });
+    });
+    document.querySelectorAll('[data-extra-sku]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!staffExtraUi) return;
+        const sku = btn.dataset.extraSku;
+        const cs = getCaseSize(sku) || 0;
+        const bs = getBatchSize(sku) || 1;
+        staffExtraUi.sku = sku;
+        staffExtraUi.step = 'qty';
+        staffExtraUi.qty = (staffExtraUi.type === 'bfp' && cs <= 0) ? bs : 1;
+        render();
+        const panel = document.getElementById('staff-extra-panel');
+        if (panel) panel.scrollIntoView({ block: 'start' });
+      });
+    });
+    document.querySelectorAll('[data-extra-n]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!staffExtraUi || !staffExtraUi.sku) return;
+        const dir = Number(btn.dataset.extraN) || 0;
+        const cs = getCaseSize(staffExtraUi.sku) || 0;
+        const bs = getBatchSize(staffExtraUi.sku) || 1;
+        const step = (staffExtraUi.type === 'bfp' && cs <= 0) ? bs : 1;
+        const min = step;
+        staffExtraUi.qty = Math.max(min, (Number(staffExtraUi.qty) || min) + (dir * step));
+        renderPreservingScroll();
+      });
+    });
+    document.querySelectorAll('[data-extra-back]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!staffExtraUi) return;
+        staffExtraUi.step = 'pick';
+        staffExtraUi.sku = '';
+        render();
+      });
+    });
+    document.querySelectorAll('[data-extra-cancel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        staffExtraUi = null;
+        render();
+      });
+    });
+    document.querySelectorAll('[data-extra-save]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.busy === '1') return;
+        btn.dataset.busy = '1';
+        saveStaffExtra().catch(() => {
+          btn.dataset.busy = '0';
+          showStepperError();
+        });
+      });
+    });
+    document.querySelectorAll('[data-extra-undo]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.busy === '1') return;
+        btn.dataset.busy = '1';
+        undoStaffExtra(btn.dataset.type, btn.dataset.date, btn.dataset.sku).catch(() => {
+          btn.dataset.busy = '0';
+          showStepperError();
+        });
       });
     });
     const lotQuery = document.getElementById('lot-query');
