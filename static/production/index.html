@@ -2561,9 +2561,9 @@
         // before ceiling — prevents per-delivery rounding from inflating batches.
         // For shape-only deliveries (catering, FOH Placeholder), bfpLeftP < shapeLeftP
         // — we shape the dough but skip BFP since FOH bakes fresh.
-        // Shaping can start today and run through the delivery date, including
-        // more than a week ahead. The day walk skips closed days. Christkindl
-        // is its own item so a same-day customer is not merged into one row.
+        // Shaping can start today and runs through the day before delivery,
+        // including more than a week ahead. The day walk skips closed days.
+        // Christkindl is its own item so a same-day customer is not merged.
         const shapeWindow = shapeWindowForDelivery(delivDate, todayStr);
         if (!shapeWindow) return;
         const groups = [
@@ -2691,9 +2691,14 @@
       const morningPriority = closed || pushedPastEnd || deferElapsed;
       let window;
       if (morningPriority) {
-        // Latest of {deferTo, window start, today}, never after the ship date.
+        // Latest of {deferTo, window start, today}. The ship date is not a
+        // make-day: if nothing is left before it, the caller flags overdue.
         let landing = [deferTo, natWindow.start, todayStr].filter(Boolean).sort().pop();
-        if (landing > deliveryDate) landing = deliveryDate;
+        if (!deliveryDate || landing >= deliveryDate) {
+          return {
+            window: null, morningPriority: true, deferredTo: deferTo || null, closed: true,
+          };
+        }
         window = { start: landing, end: landing };
       } else if (deferTo && deferTo > natWindow.start) {
         window = { start: deferTo, end: natWindow.end };
@@ -2723,9 +2728,14 @@
       };
       if (item.shapeLeft > 0) {
         const dfr = applyDefer('shape', item.shapeWindow, item.deliveryDate, item.sku);
-        const window = settleWindow(dfr.window, item.deliveryDate, orderStub);
-        if (window) {
-          if (dfr.closed) overdue.push({ team: 'shape', sku: item.sku, batches: item.shapeLeft, windowEnd: item.shapeWindow.end, deliveryDate: item.deliveryDate });
+        const window = dfr.window ? settleWindow(dfr.window, item.deliveryDate, orderStub) : null;
+        const beforeShip = window && window.end < item.deliveryDate;
+        if (dfr.closed || !beforeShip) {
+          overdue.push({
+            team: 'shape', sku: item.sku, batches: item.shapeLeft, windowEnd: item.shapeWindow.end, deliveryDate: item.deliveryDate,
+          });
+        }
+        if (beforeShip) {
           shapePool.push({
             id: item.id || `${item.deliveryDate}|${item.sku}|shape`,
             sku: item.sku, left: item.shapeLeft, deliveryDate: item.deliveryDate,
@@ -2748,10 +2758,18 @@
         }
         const shapeId = item.id || `${item.deliveryDate}|${item.sku}|shape`;
         const pushBfp = (left, windowSource, covered, idSuffix) => {
-          const dfr = applyDefer('bfp', windowSource, item.deliveryDate, item.sku);
-          const window = settleWindow(dfr.window, item.deliveryDate, orderStub);
-          if (!window) return;
-          if (dfr.closed) overdue.push({ team: 'bfp', sku: item.sku, batches: left, windowEnd: windowSource.end, deliveryDate: item.deliveryDate });
+          const source = windowSource || { start: '', end: '' };
+          const dfr = windowSource
+            ? applyDefer('bfp', windowSource, item.deliveryDate, item.sku)
+            : { window: null, morningPriority: true, deferredTo: null, closed: true };
+          const window = dfr.window ? settleWindow(dfr.window, item.deliveryDate, orderStub) : null;
+          if (!window || window.end >= item.deliveryDate) {
+            overdue.push({
+              team: 'bfp', sku: item.sku, batches: left, windowEnd: source.end, deliveryDate: item.deliveryDate,
+            });
+            return;
+          }
+          if (dfr.closed) overdue.push({ team: 'bfp', sku: item.sku, batches: left, windowEnd: source.end, deliveryDate: item.deliveryDate });
           bfpPool.push({
             id: `${item.id || `${item.deliveryDate}|${item.sku}|bfp`}${idSuffix}`,
             shapeId,
@@ -2891,6 +2909,7 @@
         for (const a of ranked) {
           if (cap <= 0) break;
           let take = Math.min(a.left, cap);
+          let bakeOver = false;
           if (type === 'shape') {
             const fit = batchesThatFitBakeCap({
               shapeDate: dayStr,
@@ -2902,6 +2921,7 @@
             });
             if (!(fit.batches > 0)) continue;
             take = fit.batches;
+            bakeOver = !!fit.overCapacity;
             Object.keys(fit.reserve).forEach((day) => { reservedBakes[day] = fit.reserve[day]; });
           }
           const poolItem = findPoolItem(pool, a);
@@ -2948,6 +2968,8 @@
             if (!existing.deliveryDates.includes(a.deliveryDate)) existing.deliveryDates.push(a.deliveryDate);
             existing.urgent    = existing.urgent || a.daysLeft === 0;
             existing.isOverdue = existing.isOverdue || !!a.isOverdue;
+            existing.overCapacity = existing.overCapacity || bakeOver;
+            existing.overloaded = existing.overloaded || bakeOver;
             existing.morningPriority = existing.morningPriority || !!a.morningPriority;
             if (a.deferredTo && (!existing.deferredTo || a.deferredTo > existing.deferredTo)) {
               existing.deferredTo = a.deferredTo;
@@ -2961,7 +2983,8 @@
               sku: a.sku, batches: take,
               deliveryDates: [a.deliveryDate],
               urgent: a.daysLeft === 0,
-              overloaded: isOverloaded,
+              overloaded: isOverloaded || bakeOver,
+              overCapacity: bakeOver,
               isOverdue: !!a.isOverdue,
               morningPriority: !!a.morningPriority,
               deferredTo: a.deferredTo || null,

@@ -68,6 +68,9 @@ export const SHAPE_MIN_LEAD = 2;
 export const SHAPE_MAX_LEAD = 7;
 export const BFP_MIN_LEAD = 1;
 export const BFP_MAX_LEAD = 3;
+// Product has to be shaped and baked at least this many days before it
+// ships, so it can sit in the freezer. 1 means the day before delivery.
+export const SHAPE_TO_DELIVERY_LEAD = 1;
 // How far before a delivery the closed-day check looks for an open make-day.
 export const PLANNING_LEAD_DAYS = 14;
 
@@ -785,9 +788,9 @@ function lanesForOrder(order) {
   // No line items yet: still check shape and bake so a standing order
   // shell cannot land production on a closed day.
   if (pretzel || items.length === 0) {
-    lanes.shape = openProductionDates(date, 0, PLANNING_LEAD_DAYS);
+    lanes.shape = openProductionDates(date, SHAPE_TO_DELIVERY_LEAD, PLANNING_LEAD_DAYS);
     if (!isShapeOnlyDelivery(order)) {
-      lanes.bfp = openProductionDates(date, 0, PLANNING_LEAD_DAYS);
+      lanes.bfp = openProductionDates(date, SHAPE_TO_DELIVERY_LEAD, PLANNING_LEAD_DAYS);
     }
   }
   return lanes;

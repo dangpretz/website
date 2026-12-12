@@ -7,6 +7,7 @@ import {
   CLOSED_DAY_PRODUCTION,
   CLOSED_DAYS,
   PLANNING_LEAD_DAYS,
+  SHAPE_TO_DELIVERY_LEAD,
   closedDayBadge,
   closedDayPlanForOrder,
   isClosedDay,
@@ -103,17 +104,17 @@ describe('standing orders on a closed delivery date', () => {
     assert.equal(plan.schedule, true);
     assert.equal(plan.flag, '');
     assert.equal(JSON.stringify(order), before);
-    const shape = openProductionDates('2026-12-16', 0, PLANNING_LEAD_DAYS);
-    const bake = openProductionDates('2026-12-16', 0, PLANNING_LEAD_DAYS);
+    const shape = openProductionDates('2026-12-16', SHAPE_TO_DELIVERY_LEAD, PLANNING_LEAD_DAYS);
+    const bake = openProductionDates('2026-12-16', SHAPE_TO_DELIVERY_LEAD, PLANNING_LEAD_DAYS);
     assert.deepEqual(plan.lanes.shape, shape);
     assert.deepEqual(plan.lanes.bfp, bake);
     assert.ok(shape.length > 0);
     assert.ok(bake.length > 0);
     assert.ok(shape.every((day) => !isClosedDay(day)));
     assert.ok(bake.every((day) => !isClosedDay(day)));
-    // Shaping and baking can land on the delivery date when that day is open.
-    assert.equal(shape[shape.length - 1], '2026-12-16');
-    assert.equal(bake[bake.length - 1], '2026-12-16');
+    assert.equal(shape.includes('2026-12-16'), false);
+    assert.equal(shape[shape.length - 1], '2026-12-15');
+    assert.equal(bake[bake.length - 1], '2026-12-15');
   });
 });
 
@@ -131,8 +132,9 @@ describe('production date on a closed day', () => {
     assert.ok(!plan.lanes.bfp.includes('2026-12-24'));
     assert.ok(!plan.lanes.bfp.includes('2026-12-25'));
     assert.ok(plan.lanes.shape.includes('2026-12-23'));
-    assert.equal(plan.lanes.shape[plan.lanes.shape.length - 1], '2026-12-26');
-    assert.equal(plan.lanes.bfp[plan.lanes.bfp.length - 1], '2026-12-26');
+    assert.equal(plan.lanes.shape.includes('2026-12-26'), false);
+    assert.equal(plan.lanes.shape[plan.lanes.shape.length - 1], '2026-12-23');
+    assert.equal(plan.lanes.bfp[plan.lanes.bfp.length - 1], '2026-12-23');
   });
 
   it('flags the order when the lead window has no open day left', () => {
@@ -207,7 +209,7 @@ describe('BUFFER internal stock', () => {
     assert.equal(plan.schedule, true);
     assert.equal(plan.flag, '');
     assert.ok(plan.lanes.bfp.includes('2026-12-23'));
-    assert.ok(plan.lanes.bfp.includes('2026-12-26'));
+    assert.equal(plan.lanes.bfp.includes('2026-12-26'), false);
     assert.ok(!plan.lanes.bfp.includes('2026-12-24'));
     assert.ok(!plan.lanes.bfp.includes('2026-12-25'));
   });
@@ -284,8 +286,9 @@ describe('a closure in the middle of the lead window', () => {
     });
     assert.ok(plan.lanes.shape.includes('2026-12-21'));
     assert.ok(plan.lanes.shape.includes('2026-12-26'));
-    assert.equal(plan.lanes.shape[plan.lanes.shape.length - 1], '2026-12-28');
-    assert.equal(plan.lanes.bfp[plan.lanes.bfp.length - 1], '2026-12-28');
+    assert.equal(plan.lanes.shape.includes('2026-12-28'), false);
+    assert.equal(plan.lanes.shape[plan.lanes.shape.length - 1], '2026-12-27');
+    assert.equal(plan.lanes.bfp[plan.lanes.bfp.length - 1], '2026-12-27');
   });
 });
 

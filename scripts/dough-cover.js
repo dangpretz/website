@@ -7,9 +7,12 @@ import {
   BFP_MAX_LEAD,
   BFP_MIN_LEAD,
   DOUGH_AGE_FAIL_DAYS,
+  PLANNING_LEAD_DAYS,
+  SHAPE_TO_DELIVERY_LEAD,
   isBufferName,
   isChristkindlCustomer,
   isClosedDay,
+  openProductionDates,
 } from './inventory.js';
 
 export function customersAreChristkindl(names) {
@@ -238,7 +241,7 @@ export function shapePlanCounts({
 // Baked pretzels then wait in the freezer until the order.
 export const BAKE_WITHIN_DAYS = 4;
 
-// Open days from the shape date through shape+4, and never after delivery.
+// Open days from the shape date through shape+4, strictly before delivery.
 export function bakeDaysForShape({
   shapeDate,
   deliveryDate,
@@ -248,10 +251,11 @@ export function bakeDaysForShape({
   const shape = String(shapeDate || '').slice(0, 10);
   const delivery = String(deliveryDate || '').slice(0, 10);
   if (!shape || !delivery) return [];
+  const beforeShip = addDays(delivery, -SHAPE_TO_DELIVERY_LEAD);
   const lifeEnd = addDays(shape, withinDays);
-  const end = lifeEnd < delivery ? lifeEnd : delivery;
+  const end = lifeEnd < beforeShip ? lifeEnd : beforeShip;
   let cursor = today && today > shape ? today : shape;
-  if (!cursor || cursor > end) return [];
+  if (!cursor || !end || cursor > end) return [];
   const days = [];
   while (cursor && cursor <= end) {
     if (!isClosedDay(cursor)) days.push(cursor);
@@ -270,14 +274,18 @@ function bakeCandidates(args) {
   });
 }
 
-// Shaping can start today and run through the delivery date. More than a
-// week ahead is allowed. Closed delivery dates are not a window.
+// Shaping can start today and run through the day before delivery. More
+// than a week ahead is allowed. Closed delivery dates are not a window.
 export function shapeWindowForDelivery(deliveryDate, today = '') {
-  const end = String(deliveryDate || '').slice(0, 10);
-  if (!end || isClosedDay(end)) return null;
-  const start = String(today || '').slice(0, 10);
-  if (!start || start <= end) return { start: start || end, end };
-  return { start: end, end };
+  const delivery = String(deliveryDate || '').slice(0, 10);
+  if (!delivery || isClosedDay(delivery)) return null;
+  const days = openProductionDates(delivery, SHAPE_TO_DELIVERY_LEAD, PLANNING_LEAD_DAYS);
+  if (!days.length) return null;
+  const end = days[days.length - 1];
+  const startToday = String(today || '').slice(0, 10);
+  if (startToday && startToday > end) return { start: end, end };
+  const start = !startToday || startToday < days[0] ? days[0] : startToday;
+  return { start, end };
 }
 
 // How many of `batches` can be baked inside the 4-day window without
@@ -309,12 +317,14 @@ export function batchesThatFitBakeCap({
       need -= take;
     }
   }
+  let overCapacity = false;
   if (need > 0 && mustPlace && days.length) {
     const day = days[days.length - 1];
     load[day] = (load[day] || 0) + need;
+    overCapacity = load[day] > cap;
     need = 0;
   }
-  return { batches: asked - need, reserve: load };
+  return { batches: asked - need, reserve: load, overCapacity };
 }
 
 // Latest open day from the shape date through four days later, and not

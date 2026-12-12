@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import {
   applyDoughCover,
+  assignBakeWindows,
   bakeDateForLot,
   batchesThatFitBakeCap,
   findPoolItem,
@@ -15,10 +16,28 @@ import {
   shapeWindowForDelivery,
 } from './dough-cover.js';
 import {
+  BATCH_SIZES,
+  BFP_MAX_LEAD,
+  BFP_MIN_LEAD,
+  CLOSED_DAY_PRODUCTION,
+  DIP_CONFIG,
   DOUGH_AGE_FAIL_DAYS,
   DOUGH_AGE_WARN_DAYS,
+  FOH_SKUS,
+  SHAPE_MAX_LEAD,
+  SHAPE_MIN_LEAD,
+  TRAY_SIZES,
+  closedDayPlanForOrder,
   getInventoryReport,
+  isBufferName,
+  isChristkindlCustomer,
   isClosedDay,
+  isDiscontinuedDipSku,
+  isDiscontinuedPretzelSku,
+  openProductionDates,
+  relocateClosedMakeDay,
+  resolveDeliveries,
+  resolveProductionLogs,
 } from './inventory.js';
 import { orderBfpAllocation, sortPriorityCustomersFirst } from './priority-customers.js';
 
@@ -72,7 +91,8 @@ describe('shape ahead of the old 7-day cap', () => {
   it('shapes a delivery more than 7 days out when today has room', () => {
     const window = shapeWindowForDelivery(SYSCO, TODAY);
     assert.equal(window.start, TODAY);
-    assert.equal(window.end, SYSCO);
+    assert.equal(window.end, '2026-12-21');
+    assert.ok(window.end < SYSCO);
     const ahead = Math.round((Date.parse(`${SYSCO}T00:00:00Z`) - Date.parse(`${TODAY}T00:00:00Z`)) / 86400000);
     assert.ok(ahead > 7);
     const schedule = pageSchedulePool();
@@ -102,7 +122,8 @@ describe('shape ahead of the old 7-day cap', () => {
       shapeDate: '2026-12-20',
       deliveryDate: SYSCO,
       today: '2026-12-20',
-    }), SYSCO);
+    }), '2026-12-21');
+    assert.ok(SYSCO > '2026-12-21');
     const late = bakeDateForLot({
       shapeDate: TODAY,
       deliveryDate: SYSCO,
@@ -262,5 +283,237 @@ describe('dough freshness', () => {
     assert.ok(bySku['4oz twist bbk'].ageDays >= 3);
     assert.equal(bySku['4oz twist spicy bee'].critical, true);
     assert.ok(bySku['4oz twist spicy bee'].ageDays >= 4);
+  });
+});
+
+function addDaysIso(iso, n) {
+  const [year, month, day] = iso.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCDate(date.getUTCDate() + n);
+  return date.toISOString().slice(0, 10);
+}
+
+function runPlanner(logs, deliveryRows) {
+  const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
+  const start = html.indexOf('  function buildOptimalSchedule()');
+  const end = html.indexOf('  function getTeamStatus', start);
+  const src = html.slice(start, end);
+  const resolved = resolveProductionLogs(logs);
+  const {
+    skuConfig, state, skuAliases, deferrals, latestInventoryTs,
+  } = resolved;
+  const allDeliveries = resolveDeliveries(deliveryRows, { shapeOnlyEnabled: true, skuConfig });
+  const getBatchSize = (sku) => (
+    (skuConfig[sku] && skuConfig[sku].batchSize > 0 ? skuConfig[sku].batchSize : 0)
+    || BATCH_SIZES[sku]
+    || 0
+  );
+  const getTraySize = (sku) => (
+    (skuConfig[sku] && skuConfig[sku].traySize > 0 ? skuConfig[sku].traySize : 0)
+    || TRAY_SIZES[sku]
+    || 0
+  );
+  const sandbox = {
+    dipPlanCache: new Map(),
+    closedDayNotices: [],
+    allDeliveries,
+    productionLogs: logs,
+    productionState: state,
+    skuAliases,
+    deferrals: deferrals || {},
+    latestInventoryTs,
+    skuConfig,
+    SCHEDULE_LOOKAHEAD: 14,
+    SHAPE_MIN_LEAD,
+    SHAPE_MAX_LEAD,
+    BFP_MIN_LEAD,
+    BFP_MAX_LEAD,
+    CLOSED_DAY_PRODUCTION,
+    DIP_CONFIG,
+    closedDayPlanForOrder,
+    openProductionDates,
+    isClosedDay,
+    isBufferName,
+    isChristkindlCustomer,
+    relocateClosedMakeDay,
+    isDiscontinuedDipSku,
+    isDiscontinuedPretzelSku,
+    isFOH: (sku) => (skuConfig[sku] ? skuConfig[sku].type === 'foh' : FOH_SKUS.has(String(sku).toLowerCase())),
+    getBatchSize,
+    getTraySize,
+    getInventoryReport,
+    applyDoughCover,
+    assignBakeWindows,
+    batchesThatFitBakeCap,
+    findPoolItem,
+    holdCoveredDough,
+    netUnbakedLots,
+    releaseHeldDough,
+    schedulePoolPlaceCovered,
+    shapeWindowForDelivery,
+    orderBfpAllocation,
+    sortPriorityCustomersFirst,
+    today: new Date('2026-12-12T18:00:00Z'),
+    toDateStr: (date) => date.toLocaleDateString('en-CA', { timeZone: 'America/Denver' }),
+    parseDate: (iso) => {
+      const [year, month, day] = iso.split('-').map(Number);
+      return new Date(year, month - 1, day);
+    },
+    addDays: (date, n) => {
+      const next = new Date(date);
+      next.setDate(next.getDate() + n);
+      return next;
+    },
+    getWorkers: () => 2,
+    batchesPerWorker: (type) => (type === 'shape' ? 5 : 8),
+    indexDipBatches: () => ({}),
+    getInventoryReportLocal() {
+      return getInventoryReport({
+        productionLogs: logs,
+        productionState: state,
+        allDeliveries,
+        skuAliases,
+        latestInventoryTs,
+        getBatchSize,
+        getTraySize,
+      });
+    },
+  };
+  sandbox.daysBetween = (a, b) => Math.round(
+    (sandbox.parseDate(b) - sandbox.parseDate(a)) / 86400000,
+  );
+  runInNewContext(`${src}\nthis.sched = buildOptimalSchedule();`, sandbox);
+  return sandbox.sched;
+}
+
+const liveLogs = [
+  {
+    action: 'sku_config',
+    sku: TWIST,
+    batchSize: String(TWIST_BATCH),
+    timeStamp: '2026-04-27T23:33:34.198Z',
+  },
+  {
+    action: 'sku_config',
+    sku: '10oz plain',
+    batchSize: '48',
+    timeStamp: '2026-04-27T23:33:34.198Z',
+  },
+  {
+    action: 'shape_done',
+    date: TODAY,
+    lot: '261212',
+    timeStamp: '2026-12-12T18:00:00.000Z',
+    completions: JSON.stringify([{ sku: TWIST, batches: 2, extra: 1 }]),
+  },
+];
+
+// Quantities from the live dpc-log GET on 2026-12-12, delivery 1b59a783.
+const liveDeliveries = [
+  {
+    deliveryId: '1b59a783-437',
+    customer: 'Sysco Intermountain',
+    date: SYSCO,
+    status: 'scheduled',
+    lineItems: JSON.stringify([{
+      sku: TWIST, quantity: SYSCO_PLAIN, caseSize: 40, caseCount: 71,
+    }]),
+  },
+  {
+    deliveryId: 'due-14',
+    customer: 'Twisted Sugar',
+    date: '2026-12-14',
+    status: 'scheduled',
+    lineItems: JSON.stringify([{ sku: '10oz plain', quantity: 48 }]),
+  },
+  {
+    deliveryId: 'due-15',
+    customer: 'Twisted Sugar',
+    date: '2026-12-15',
+    status: 'scheduled',
+    lineItems: JSON.stringify([{ sku: '10oz plain', quantity: 48 }]),
+  },
+  {
+    deliveryId: 'due-today',
+    customer: 'Walk In',
+    date: TODAY,
+    status: 'scheduled',
+    lineItems: JSON.stringify([{ sku: '10oz plain', quantity: 48 }]),
+  },
+];
+
+describe('full schedule stays before delivery', () => {
+  it('imports assignBakeWindows and splits a two-day shape into two bakes', () => {
+    const bfp = [{
+      id: 'order',
+      shapeId: 'order',
+      sku: TWIST,
+      left: 6,
+      deliveryDate: SYSCO,
+      window: { start: TODAY, end: '2026-12-21' },
+      coveredBake: false,
+      orders: ['Sysco Intermountain'],
+    }];
+    const shape = [{
+      id: 'order',
+      placed: [
+        { day: TODAY, batches: 4 },
+        { day: '2026-12-13', batches: 2 },
+      ],
+    }];
+    assignBakeWindows(bfp, shape, TODAY);
+    assert.equal(bfp.length, 2);
+    assert.equal(bfp[0].window.end, '2026-12-16');
+    assert.equal(bfp[1].window.end, '2026-12-17');
+    assert.ok(bfp.every((item) => item.window.end < SYSCO));
+  });
+
+  it('bakes the live partial extra through the page schedule, before delivery', () => {
+    const sched = runPlanner(liveLogs, liveDeliveries);
+    assert.ok((sched.overdue || []).some((row) => row.deliveryDate === TODAY));
+    const bakes = [];
+    Object.entries(sched.bfp || {}).forEach(([day, items]) => {
+      items.forEach((item) => bakes.push({ day, ...item }));
+    });
+    const shapes = [];
+    Object.entries(sched.shape || {}).forEach(([day, items]) => {
+      items.forEach((item) => shapes.push({ day, ...item }));
+    });
+    const extraBake = bakes.find((item) => (
+      item.lots && item.lots.some((lot) => lot.lot === '261212')
+    ));
+    assert.ok(extraBake);
+    assert.ok(extraBake.day <= '2026-12-16');
+    assert.ok(extraBake.day < SYSCO);
+    const laterShape = shapes.find((item) => (
+      item.day > TODAY && (item.deliveryDates || []).includes(SYSCO)
+    ));
+    assert.ok(laterShape);
+    const dated = [...bakes, ...shapes];
+    dated.forEach((item) => {
+      (item.deliveryDates || []).forEach((delivery) => {
+        assert.ok(item.day < delivery, `${item.sku} on ${item.day} for ${delivery}`);
+      });
+    });
+    bakes.forEach((bake) => {
+      (bake.deliveryDates || []).forEach((delivery) => {
+        const shapeDays = [];
+        (bake.lots || []).forEach((lot) => {
+          if (lot.shapeDate) shapeDays.push(lot.shapeDate);
+        });
+        shapes.forEach((shape) => {
+          if (shape.sku === bake.sku && (shape.deliveryDates || []).includes(delivery)) {
+            shapeDays.push(shape.day);
+          }
+        });
+        assert.ok(shapeDays.length > 0, bake.sku);
+        const inWindow = shapeDays.some((shapeDay) => (
+          bake.day >= shapeDay && bake.day <= addDaysIso(shapeDay, 4)
+        ));
+        assert.ok(inWindow, `${bake.sku} ${bake.day} from ${shapeDays.join(',')}`);
+      });
+    });
+    assert.equal(shapes.some((item) => item.day === '2026-12-14' && (item.deliveryDates || []).includes('2026-12-14')), false);
+    assert.equal(bakes.some((item) => item.day === '2026-12-15' && (item.deliveryDates || []).includes('2026-12-15')), false);
   });
 });
