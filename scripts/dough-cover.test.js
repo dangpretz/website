@@ -194,13 +194,13 @@ describe('lot 261211 covers HandleBar 12/18', () => {
 
   it('schedulePool bakes on 12/17, and rolls to 12/16 when 12/17 already has 16', () => {
     assert.equal(hb.coveredBake, true);
-    assert.equal(hb.bfpWindow.start, '2026-12-15');
-    assert.equal(hb.bfpWindow.end, '2026-12-17');
+    assert.equal(hb.bfpWindow.start, '2026-12-11');
+    assert.equal(hb.bfpWindow.end, '2026-12-15');
     assert.equal(bakeDateForLot({
       shapeDate: SHAPE,
       deliveryDate: DELIVERY,
       today: TODAY,
-    }), '2026-12-17');
+    }), '2026-12-15');
     const open = finalizeCoveredBakes({}, [{
       sku: MUSTACHE,
       left: 2,
@@ -210,10 +210,10 @@ describe('lot 261211 covers HandleBar 12/18', () => {
       doughLots: hb.doughLots,
       window: hb.bfpWindow,
     }], { today: TODAY, capacityForDay: () => 16 });
-    assert.equal(open['2026-12-17'][0].batches, 2);
-    assert.equal(open['2026-12-17'][0].lots[0].lot, '261211');
+    assert.equal(open['2026-12-15'][0].batches, 2);
+    assert.equal(open['2026-12-15'][0].lots[0].lot, '261211');
     const full = {
-      '2026-12-17': [{
+      '2026-12-15': [{
         sku: PLAIN, batches: 16, deliveryDates: [DELIVERY], orders: ['Other'],
       }],
     };
@@ -224,11 +224,11 @@ describe('lot 261211 covers HandleBar 12/18', () => {
       orders: ['HandleBar'],
       coveredBake: true,
       doughLots: [{ lot: '261211', shapeDate: SHAPE, pretzels: 96 }],
-      window: { start: '2026-12-15', end: '2026-12-17' },
+      window: { start: '2026-12-11', end: '2026-12-15' },
     }], { today: TODAY, capacityForDay: () => 16 });
-    assert.equal(full['2026-12-17'].reduce((sum, item) => sum + item.batches, 0), 16);
-    assert.equal(full['2026-12-16'][0].sku, MUSTACHE);
-    assert.equal(full['2026-12-16'][0].batches, 2);
+    assert.equal(full['2026-12-15'].reduce((sum, item) => sum + item.batches, 0), 16);
+    assert.equal(full['2026-12-14'][0].sku, MUSTACHE);
+    assert.equal(full['2026-12-14'][0].batches, 2);
     assert.equal(isClosedDay('2026-12-16'), false);
     assert.equal(isClosedDay('2026-12-17'), false);
   });
@@ -513,10 +513,10 @@ describe('real 12/11 mustache log', () => {
       today: TODAY,
       capacityForDay: () => 16,
     });
-    assert.equal(open['2026-12-17'][0].batches, 2);
-    assert.equal(open['2026-12-17'][0].lots[0].lot, '261211');
+    assert.equal(open['2026-12-15'][0].batches, 2);
+    assert.equal(open['2026-12-15'][0].lots[0].lot, '261211');
     const crowded = {
-      '2026-12-17': [{
+      '2026-12-15': [{
         sku: PLAIN, batches: 15, deliveryDates: [DELIVERY], orders: ['Other'],
       }],
     };
@@ -524,9 +524,9 @@ describe('real 12/11 mustache log', () => {
       today: TODAY,
       capacityForDay: () => 16,
     });
-    assert.equal(crowded['2026-12-17'].reduce((sum, item) => sum + item.batches, 0), 15);
-    assert.equal(crowded['2026-12-16'][0].sku, MUSTACHE);
-    assert.equal(crowded['2026-12-16'][0].batches, 2);
+    assert.equal(crowded['2026-12-15'].reduce((sum, item) => sum + item.batches, 0), 15);
+    assert.equal(crowded['2026-12-14'][0].sku, MUSTACHE);
+    assert.equal(crowded['2026-12-14'][0].batches, 2);
   });
 });
 
@@ -560,8 +560,8 @@ describe('split rows in the scheduler', () => {
       capacityForDay: () => 16,
     });
     assert.equal(pool[1].left, 0);
-    assert.equal(placed['2026-12-17'][0].orders[0], 'HandleBar');
-    assert.equal(placed['2026-12-17'][0].batches, 2);
+    assert.equal(placed['2026-12-15'][0].orders[0], 'HandleBar');
+    assert.equal(placed['2026-12-15'][0].batches, 2);
   });
 
   it('splits a same-day BUFFER line off the customer and covers the customer', () => {
@@ -749,9 +749,11 @@ describe('split ids and schedulePool', () => {
 
   it('flags the bake over capacity when no open day can hold the whole run', () => {
     const sched = {
+      '2026-12-11': [{ sku: PLAIN, batches: 15 }],
+      '2026-12-12': [{ sku: PLAIN, batches: 15 }],
+      '2026-12-13': [{ sku: PLAIN, batches: 15 }],
+      '2026-12-14': [{ sku: PLAIN, batches: 15 }],
       '2026-12-15': [{ sku: PLAIN, batches: 15 }],
-      '2026-12-16': [{ sku: PLAIN, batches: 15 }],
-      '2026-12-17': [{ sku: PLAIN, batches: 15 }],
     };
     const pool = [{
       sku: MUSTACHE,
@@ -762,7 +764,7 @@ describe('split ids and schedulePool', () => {
       doughLots: [{ lot: '261211', shapeDate: SHAPE, pretzels: 96 }],
     }];
     schedulePoolPlaceCovered(sched, pool, { today: TODAY, capacityForDay: () => 16 });
-    const row = sched['2026-12-17'].find((item) => item.sku === MUSTACHE);
+    const row = sched['2026-12-15'].find((item) => item.sku === MUSTACHE);
     assert.equal(pool[0].left, 0);
     assert.equal(row.batches, 2);
     assert.equal(row.overCapacity, true);
@@ -836,7 +838,7 @@ describe('split ids and schedulePool', () => {
     assert.equal(pool[1].left, 0);
     assert.equal(pool[2].left, 0);
     assert.equal(sched['2026-12-17'].reduce((sum, item) => sum + item.batches, 0), 15);
-    const bake = sched['2026-12-16'].find((item) => item.sku === MUSTACHE);
+    const bake = sched['2026-12-15'].find((item) => item.orders && item.orders[0] === 'HandleBar');
     assert.equal(bake.batches, 2);
     assert.equal(bake.orders[0], 'HandleBar');
     assert.equal(bake.overCapacity, false);

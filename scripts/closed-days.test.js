@@ -3,13 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
-  BFP_MAX_LEAD,
-  BFP_MIN_LEAD,
   CLOSED_DAY_NEEDS_DATE,
   CLOSED_DAY_PRODUCTION,
   CLOSED_DAYS,
-  SHAPE_MAX_LEAD,
-  SHAPE_MIN_LEAD,
+  PLANNING_LEAD_DAYS,
   closedDayBadge,
   closedDayPlanForOrder,
   isClosedDay,
@@ -106,17 +103,17 @@ describe('standing orders on a closed delivery date', () => {
     assert.equal(plan.schedule, true);
     assert.equal(plan.flag, '');
     assert.equal(JSON.stringify(order), before);
-    const shape = openProductionDates('2026-12-16', SHAPE_MIN_LEAD, SHAPE_MAX_LEAD);
-    const bake = openProductionDates('2026-12-16', BFP_MIN_LEAD, BFP_MAX_LEAD);
+    const shape = openProductionDates('2026-12-16', 0, PLANNING_LEAD_DAYS);
+    const bake = openProductionDates('2026-12-16', 0, PLANNING_LEAD_DAYS);
     assert.deepEqual(plan.lanes.shape, shape);
     assert.deepEqual(plan.lanes.bfp, bake);
     assert.ok(shape.length > 0);
     assert.ok(bake.length > 0);
     assert.ok(shape.every((day) => !isClosedDay(day)));
     assert.ok(bake.every((day) => !isClosedDay(day)));
-    // Natural deadlines stay: shape 2 days before, bake 1 day before.
-    assert.equal(shape[shape.length - 1], '2026-12-14');
-    assert.equal(bake[bake.length - 1], '2026-12-15');
+    // Shaping and baking can land on the delivery date when that day is open.
+    assert.equal(shape[shape.length - 1], '2026-12-16');
+    assert.equal(bake[bake.length - 1], '2026-12-16');
   });
 });
 
@@ -133,10 +130,9 @@ describe('production date on a closed day', () => {
     assert.ok(!plan.lanes.shape.includes('2026-12-25'));
     assert.ok(!plan.lanes.bfp.includes('2026-12-24'));
     assert.ok(!plan.lanes.bfp.includes('2026-12-25'));
-    // Bake window is delivery-3..delivery-1. 12/24 and 12/25 are closed,
-    // so the only open day left in that window is 12/23.
-    assert.deepEqual(plan.lanes.bfp, ['2026-12-23']);
-    assert.equal(plan.lanes.shape[plan.lanes.shape.length - 1], '2026-12-23');
+    assert.ok(plan.lanes.shape.includes('2026-12-23'));
+    assert.equal(plan.lanes.shape[plan.lanes.shape.length - 1], '2026-12-26');
+    assert.equal(plan.lanes.bfp[plan.lanes.bfp.length - 1], '2026-12-26');
   });
 
   it('flags the order when the lead window has no open day left', () => {
@@ -210,7 +206,9 @@ describe('BUFFER internal stock', () => {
     const plan = closedDayPlanForOrder(order);
     assert.equal(plan.schedule, true);
     assert.equal(plan.flag, '');
-    assert.deepEqual(plan.lanes.bfp, ['2026-12-23']);
+    assert.ok(plan.lanes.bfp.includes('2026-12-23'));
+    assert.ok(plan.lanes.bfp.includes('2026-12-26'));
+    assert.ok(!plan.lanes.bfp.includes('2026-12-24'));
     assert.ok(!plan.lanes.bfp.includes('2026-12-25'));
   });
 });
@@ -284,9 +282,10 @@ describe('a closure in the middle of the lead window', () => {
       assert.equal(plan.lanes[lane].includes('2026-12-25'), false, lane);
       assert.ok(plan.lanes[lane].every((day) => !isClosedDay(day)), lane);
     });
-    // Shape is 12/21–12/26 with the two closures removed. Bake is 12/25–12/27.
-    assert.deepEqual(plan.lanes.shape, ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-26']);
-    assert.deepEqual(plan.lanes.bfp, ['2026-12-26', '2026-12-27']);
+    assert.ok(plan.lanes.shape.includes('2026-12-21'));
+    assert.ok(plan.lanes.shape.includes('2026-12-26'));
+    assert.equal(plan.lanes.shape[plan.lanes.shape.length - 1], '2026-12-28');
+    assert.equal(plan.lanes.bfp[plan.lanes.bfp.length - 1], '2026-12-28');
   });
 });
 
@@ -362,11 +361,11 @@ describe('planner pages surface the flag', () => {
   const planner = readFileSync(new URL('../static/delivery-planner/index.html', import.meta.url), 'utf8');
 
   it('the production scheduler skips closed days and does not invent a new ship date', () => {
-    assert.match(production, /inventory\.js\?v=2026-12-11-dough-cover/);
+    assert.match(production, /inventory\.js\?v=2026-12-12-shape-ahead/);
+    assert.match(production, /shapeWindowForDelivery\(delivDate, todayStr\)/);
     assert.match(production, /closedDayPlanForOrder\(delivery\)/);
     assert.match(production, /if \(!plan\.schedule\) return/);
     assert.match(production, /if \(isClosedDay\(dayStr\)\) continue/);
-    assert.match(production, /openProductionDates\(delivDate, SHAPE_MIN_LEAD, SHAPE_MAX_LEAD\)/);
     assert.match(production, /relocateClosedMakeDay\(window\.start, deliveryDate\)/);
     assert.match(production, /week-row-flag/);
     assert.equal(production.includes('windowIsClosedDay'), false);
@@ -374,7 +373,7 @@ describe('planner pages surface the flag', () => {
   });
 
   it('the delivery planner badges the order and keeps Closed on an empty day', () => {
-    assert.match(planner, /inventory\.js\?v=2026-12-11-dough-cover/);
+    assert.match(planner, /inventory\.js\?v=2026-12-12-shape-ahead/);
     assert.match(planner, /function closedDayBadgeHtml/);
     assert.match(planner, /closedDayBadge\(row\)/);
     assert.match(planner, /closed-day-badge/);

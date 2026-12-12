@@ -10,7 +10,6 @@ import {
   isBufferName,
   isChristkindlCustomer,
   isClosedDay,
-  openProductionDates,
 } from './inventory.js';
 
 export function customersAreChristkindl(names) {
@@ -235,38 +234,92 @@ export function shapePlanCounts({
   };
 }
 
-function bakeCandidates({
+// Bake within this many days of the shape date, including the shape day.
+// Baked pretzels then wait in the freezer until the order.
+export const BAKE_WITHIN_DAYS = 4;
+
+// Open days from the shape date through shape+4, and never after delivery.
+export function bakeDaysForShape({
   shapeDate,
   deliveryDate,
   today = '',
-  doughLifeDays = DOUGH_AGE_FAIL_DAYS,
-  minLead = BFP_MIN_LEAD,
-  maxLead = BFP_MAX_LEAD,
-}) {
+  withinDays = BAKE_WITHIN_DAYS,
+} = {}) {
   const shape = String(shapeDate || '').slice(0, 10);
   const delivery = String(deliveryDate || '').slice(0, 10);
   if (!shape || !delivery) return [];
-  const lifeEnd = addDays(shape, doughLifeDays);
-  const inLife = (day) => day >= shape
-    && day <= lifeEnd
-    && day < delivery
-    && (!today || day >= today);
-  const lead = openProductionDates(delivery, minLead, maxLead).filter(inLife);
-  if (lead.length) return lead;
-  const start = today && today > shape ? today : shape;
+  const lifeEnd = addDays(shape, withinDays);
+  const end = lifeEnd < delivery ? lifeEnd : delivery;
+  let cursor = today && today > shape ? today : shape;
+  if (!cursor || cursor > end) return [];
   const days = [];
-  let cursor = start;
-  while (cursor && cursor <= lifeEnd && cursor < delivery) {
+  while (cursor && cursor <= end) {
     if (!isClosedDay(cursor)) days.push(cursor);
     cursor = addDays(cursor, 1);
   }
   return days;
 }
 
-// Latest open day that is still before delivery and within dough life
-// (shape date through shape date + 6). A day already at its bake cap is
-// skipped so the bake rolls to the previous open day. Closed days are
-// never returned.
+function bakeCandidates(args) {
+  const options = args || {};
+  return bakeDaysForShape({
+    shapeDate: options.shapeDate,
+    deliveryDate: options.deliveryDate,
+    today: options.today,
+    withinDays: options.doughLifeDays == null ? BAKE_WITHIN_DAYS : options.doughLifeDays,
+  });
+}
+
+// Shaping can start today and run through the delivery date. More than a
+// week ahead is allowed. Closed delivery dates are not a window.
+export function shapeWindowForDelivery(deliveryDate, today = '') {
+  const end = String(deliveryDate || '').slice(0, 10);
+  if (!end || isClosedDay(end)) return null;
+  const start = String(today || '').slice(0, 10);
+  if (!start || start <= end) return { start: start || end, end };
+  return { start: end, end };
+}
+
+// How many of `batches` can be baked inside the 4-day window without
+// passing the daily bake cap. Must-do work still lands, on the latest
+// day, even when that day goes over the cap.
+export function batchesThatFitBakeCap({
+  shapeDate,
+  deliveryDate,
+  batches,
+  bakesOnDay = null,
+  dailyCap = 16,
+  today = '',
+  mustPlace = false,
+} = {}) {
+  const days = bakeDaysForShape({ shapeDate, deliveryDate, today });
+  const load = {};
+  Object.keys(bakesOnDay || {}).forEach((day) => {
+    load[day] = Number(bakesOnDay[day]) || 0;
+  });
+  let need = Math.max(0, Number(batches) || 0);
+  const asked = need;
+  const cap = Math.max(0, Number(dailyCap) || 0);
+  for (let i = days.length - 1; i >= 0 && need > 0; i -= 1) {
+    const day = days[i];
+    const room = cap - (load[day] || 0);
+    const take = Math.min(need, Math.max(0, room));
+    if (take > 0) {
+      load[day] = (load[day] || 0) + take;
+      need -= take;
+    }
+  }
+  if (need > 0 && mustPlace && days.length) {
+    const day = days[days.length - 1];
+    load[day] = (load[day] || 0) + need;
+    need = 0;
+  }
+  return { batches: asked - need, reserve: load };
+}
+
+// Latest open day from the shape date through four days later, and not
+// after delivery. A day already at its bake cap is skipped so the bake
+// rolls to the previous open day. Closed days are never returned.
 export function bakeDateForLot({
   shapeDate,
   deliveryDate,
@@ -414,19 +467,68 @@ function coverItem(item, queue, today) {
   item.shapeLeftP = left;
   item.doughLots = used;
   item.coveredBake = false;
+  item.earlyBakePretzels = 0;
+  item.earlyBakeWindow = null;
   const covered = used.reduce((sum, row) => sum + row.pretzels, 0);
-  if (covered > 0 && left <= 0 && (Number(item.bfpLeftP) || 0) > 0) {
+  // Any shaped dough, including a partial cover and an extra batch, has to
+  // bake within 4 days of its shape date. A full cover bakes the whole order.
+  if (covered > 0 && (Number(item.bfpLeftP) || 0) > 0) {
     const shapeDate = used.map((row) => row.shapeDate).filter(Boolean).sort()[0];
     const window = bakeWindowForLot({
       shapeDate,
       deliveryDate: item.deliveryDate,
       today,
     });
-    if (window) {
+    item.earlyBakePretzels = covered;
+    item.earlyBakeWindow = window;
+    if (left <= 0 && window) {
       item.bfpWindow = window;
       item.coveredBake = true;
     }
   }
+}
+
+// After shaping is placed, point each remaining bake at that shape day.
+// A run split across shape days becomes one bake item per shape day, so a
+// later portion is not baked on the first portion's deadline.
+export function assignBakeWindows(bfpPool, shapePool, today = '') {
+  const extra = [];
+  (bfpPool || []).forEach((item) => {
+    if (!item || item.coveredBake) return;
+    const shape = (shapePool || []).find((row) => row
+      && (row.id === item.shapeId || row.id === item.id));
+    const placed = (shape && shape.placed) || [];
+    if (!placed.length) return;
+    let left = Math.max(0, Number(item.left) || 0);
+    placed.forEach((part, index) => {
+      if (left <= 0) return;
+      const window = bakeWindowForLot({
+        shapeDate: part.day,
+        deliveryDate: item.deliveryDate,
+        today,
+      });
+      if (!window) return;
+      const take = Math.min(left, Math.max(0, Number(part.batches) || 0));
+      if (!(take > 0)) return;
+      left -= take;
+      if (index === 0) {
+        item.left = take;
+        item.window = window;
+        return;
+      }
+      extra.push({
+        ...item,
+        id: `${item.id}|${part.day}`,
+        left: take,
+        window,
+        coveredBake: false,
+        doughLots: null,
+      });
+    });
+    if (left > 0) item.left += left;
+  });
+  extra.forEach((item) => bfpPool.push(item));
+  return bfpPool;
 }
 
 // Net unbaked lots onto planner items. Customer orders first, earliest
