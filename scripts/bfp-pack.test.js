@@ -334,6 +334,15 @@ describe('pending bake list', () => {
     }), { [MUSTACHE]: 96 });
   });
 
+  it('drops a scheduled mustache bake that bfp_done already covered', () => {
+    assert.deepEqual(pendingBakeQuantities({
+      openOrderPretzels: {},
+      bakedPretzels: { [MUSTACHE]: 96 },
+      deliveredPretzels: { [MUSTACHE]: 96 },
+      workNeedPretzels: { [MUSTACHE]: 96 },
+    }), {});
+  });
+
   it('keeps a bake the planner added on top of the order', () => {
     assert.deepEqual(pendingBakeQuantities({
       openOrderPretzels: { [MUSTACHE]: 96 },

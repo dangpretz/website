@@ -1661,11 +1661,13 @@
   import { pretzelDeltaToAppend } from '../../scripts/stepper-delta.js?v=2026-12-09-stepper';
   import {
     applyDoughCover,
-    finalizeCoveredBakes,
+    findPoolItem,
     holdCoveredDough,
+    netUnbakedLots,
     releaseHeldDough,
-    unbakedDoughLots,
-  } from '../../scripts/dough-cover.js?v=2026-12-11-dough-cover';
+    schedulePoolPlaceCovered,
+    shapePlanCounts,
+  } from '../../scripts/dough-cover.js?v=2026-12-11-log-net';
   import {
     bakeExtraLogRow,
     boxesToBatches,
@@ -2565,7 +2567,8 @@
         const bfpDays = openProductionDates(delivDate, BFP_MIN_LEAD, BFP_MAX_LEAD);
         if (!shapeDays.length && !bfpDays.length) return;
         const groups = [
-          data.portions.filter(p => !isChristkindlCustomer(p.customer)),
+          data.portions.filter(p => !isChristkindlCustomer(p.customer) && !isBufferName(p.customer)),
+          data.portions.filter(p => isBufferName(p.customer)),
           data.portions.filter(p => isChristkindlCustomer(p.customer)),
         ];
         groups.forEach((portions) => {
@@ -2575,6 +2578,7 @@
           if (!(shapePretzels > 0) && !(bfpPretzels > 0)) return;
           bySkuItems[sku].push({
             sku, pretzels: shapePretzels, deliveryDate: delivDate,
+            id: `${delivDate}|${sku}|${portions.map(p => p.customer).join('+')}`,
             orders: portions.map(p => p.customer),
             portions,
             shapeWindow: { start: shapeDays[0] || bfpDays[0], end: shapeDays[shapeDays.length - 1] || bfpDays[bfpDays.length - 1] },
@@ -2626,9 +2630,10 @@
     // Shaped dough, including extra batches, covers customer orders first,
     // earliest due date first, then BUFFER. Christkindl is skipped. A full
     // cover keeps a bake window so a day already at 16 bakes can roll back.
-    const doughLots = unbakedDoughLots({
+    const doughLots = netUnbakedLots({
       productionLogs,
       doughQueue: invReport.doughQueue,
+      getBatchSize,
       skuAliases,
     });
     applyDoughCover(bySkuItems, doughLots, todayStr);
@@ -2722,6 +2727,7 @@
         if (window) {
           if (dfr.closed) overdue.push({ team: 'shape', sku: item.sku, batches: item.shapeLeft, windowEnd: item.shapeWindow.end, deliveryDate: item.deliveryDate });
           shapePool.push({
+            id: item.id || `${item.deliveryDate}|${item.sku}|shape`,
             sku: item.sku, left: item.shapeLeft, deliveryDate: item.deliveryDate,
             window,
             orders: item.orders, pretzels: item.pretzels,
@@ -2740,6 +2746,7 @@
         if (window) {
           if (dfr.closed) overdue.push({ team: 'bfp', sku: item.sku, batches: item.bfpLeft, windowEnd: item.bfpWindow.end, deliveryDate: item.deliveryDate });
           bfpPool.push({
+            id: item.id || `${item.deliveryDate}|${item.sku}|bfp`,
             sku: item.sku, left: item.bfpLeft, deliveryDate: item.deliveryDate,
             window,
             orders: item.orders, pretzels: item.pretzels,
@@ -2862,7 +2869,7 @@
         for (const a of ranked) {
           if (cap <= 0) break;
           let take = Math.min(a.left, cap);
-          const poolItem = pool.find(p => p.sku === a.sku && p.deliveryDate === a.deliveryDate);
+          const poolItem = findPoolItem(pool, a);
           const held = (type === 'bfp' && ctx && poolItem && !poolItem.heldReleased)
             ? (Number(poolItem.heldPretzels) || 0)
             : 0;
@@ -2936,7 +2943,7 @@
         }
       }
       if (type === 'bfp') {
-        finalizeCoveredBakes(sched, pool, {
+        schedulePoolPlaceCovered(sched, pool, {
           today: todayStr,
           capacityForDay: (day) => getWorkers('bfp', day) * batchesPerWorker('bfp'),
         });
@@ -4104,8 +4111,13 @@
   function renderStaffBatchRow(type, dateStr, d) {
     const bs = getBatchSize(d.sku) || 1;
     const extra = extrasFor(type, dateStr)[d.sku] || 0;
-    const made = Math.max(0, Math.round((getCurrentPretzels(type, dateStr, d.sku) / bs) - extra));
-    const total = Math.max(0, Math.round(d.totalBatches));
+    const counts = shapePlanCounts({
+      scheduledNeed: d.needBatches,
+      loggedBatches: getCurrentPretzels(type, dateStr, d.sku) / bs,
+      extraBatches: extra,
+    });
+    const made = Math.max(0, Math.round(counts.made));
+    const total = Math.max(0, Math.round(counts.total));
     const key = `${type}|${dateStr}|${d.sku}`;
     return renderBatchGoal({
       sku: d.sku,
@@ -4377,16 +4389,18 @@
     const extras = extrasFor(type, dateStr);
     return buildWorkerItems(type, dateStr).map((d) => {
       const extra = extras[d.sku] || 0;
-      if (Math.abs(extra) < 0.01) return d;
+      const counts = shapePlanCounts({
+        scheduledNeed: d.needBatches,
+        loggedBatches: d.madeBatches,
+        extraBatches: extra,
+      });
       const bs = getBatchSize(d.sku) || 1;
-      const madeBatches = d.madeBatches - extra;
-      const totalBatches = d.totalBatches - extra;
       return {
         ...d,
-        madeBatches,
-        totalBatches,
-        origP: Math.round(Math.max(0, totalBatches) * bs),
-        madeP: Math.round(Math.max(0, madeBatches) * bs),
+        madeBatches: counts.made,
+        totalBatches: counts.total,
+        origP: Math.round(Math.max(0, counts.total) * bs),
+        madeP: Math.round(Math.max(0, counts.made) * bs),
       };
     }).filter((d) => d.shipOnly || d.needBatches > 0.01 || d.madeBatches > 0.01);
   }

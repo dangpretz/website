@@ -260,8 +260,12 @@ export function pendingBakeQuantities({
     const baked = Math.max(0, Number(bakedPretzels[sku]) || 0);
     const bakedForOpen = Math.max(0, baked - delivered);
     const work = Math.max(0, Number(workNeedPretzels[sku]) || 0);
-    const basis = Math.max(open, work);
-    const left = Math.max(0, basis - bakedForOpen);
+    // Logged bakes cover scheduled work even when that order was also
+    // delivered. A delivered bake is not subtracted again from a different
+    // open order.
+    const workLeft = Math.max(0, work - baked);
+    const orderLeft = Math.max(0, open - bakedForOpen);
+    const left = Math.max(workLeft, orderLeft);
     if (left > 0) out[sku] = left;
   });
   return out;

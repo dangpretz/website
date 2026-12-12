@@ -99,6 +99,142 @@ export function unbakedDoughLots({
   return lots;
 }
 
+function countCutoff(productionLogs, skuAliases) {
+  const baselines = {};
+  (productionLogs || []).forEach((row) => {
+    if (!row || (row.action !== 'inventory' && row.action !== 'weekly_count')) return;
+    let snaps = [];
+    try {
+      snaps = JSON.parse(row.snapshots || '[]');
+    } catch (err) {
+      snaps = [];
+    }
+    if (!Array.isArray(snaps)) return;
+    const ts = row.timeStamp || '';
+    snaps.forEach((snap) => {
+      const sku = canonSku(snap && snap.sku, skuAliases);
+      if (!sku) return;
+      const prev = baselines[sku];
+      if (!prev || ts >= prev) baselines[sku] = ts;
+    });
+  });
+  return baselines;
+}
+
+// Shape logs after the latest count, netted per lot. Undo rows reduce that
+// lot. An extra batch adds once. Bakes, ship-outs, transfers and sales are
+// not applied here — the inventory queue already did.
+function postCountShapeLots(productionLogs, skuAliases, getBatchSize) {
+  const sizeOf = typeof getBatchSize === 'function' ? getBatchSize : (() => 0);
+  const baselines = countCutoff(productionLogs, skuAliases);
+  const events = (productionLogs || [])
+    .filter((row) => row && row.action === 'shape_done')
+    .slice()
+    .sort((a, b) => String(a.timeStamp || '').localeCompare(String(b.timeStamp || '')));
+  const lots = [];
+  events.forEach((row) => {
+    readCompletions(row).forEach((entry) => {
+      const batches = Number(entry && entry.batches) || 0;
+      if (!batches) return;
+      const sku = canonSku(entry.sku, skuAliases);
+      const bs = sizeOf(sku);
+      if (!sku || !bs) return;
+      const ts = row.timeStamp || '';
+      const cutoff = baselines[sku];
+      if (cutoff && (!ts || ts <= cutoff)) return;
+      const shapeDate = row.date || denverDate(ts);
+      const lot = row.lot || lotCodeFromDate(shapeDate);
+      let bucket = lots.find((item) => item.sku === sku && item.lot === lot);
+      if (!bucket) {
+        bucket = {
+          sku, lot, shapeDate, pretzels: 0, extra: false, ts,
+        };
+        lots.push(bucket);
+      }
+      bucket.pretzels += batches * bs;
+      if (entry.extra && batches > 0) bucket.extra = true;
+    });
+  });
+  return lots.filter((item) => item.pretzels > 0);
+}
+
+// Lots still on hand. Quantities come from the inventory dough queue, which
+// is seeded by counts and already nets bakes, ship-outs, transfers and
+// sales. Lot labels come from summing shape logs after that count.
+export function netUnbakedLots({
+  productionLogs,
+  doughQueue,
+  getBatchSize,
+  skuAliases = {},
+} = {}) {
+  const shaped = postCountShapeLots(productionLogs, skuAliases, getBatchSize);
+  const queue = doughQueue || {};
+  const skus = new Set([
+    ...Object.keys(queue),
+    ...shaped.map((item) => item.sku),
+  ]);
+  const result = [];
+  skus.forEach((sku) => {
+    const piles = (queue[sku] || [])
+      .map((entry) => ({
+        ts: (entry && entry.ts) || '',
+        pretzels: Math.max(0, Number(entry && entry.pretzels) || 0),
+      }))
+      .filter((entry) => entry.pretzels > 0);
+    const onHand = piles.reduce((sum, entry) => sum + entry.pretzels, 0);
+    const mine = shaped.filter((item) => item.sku === sku);
+    const shapedTotal = mine.reduce((sum, item) => sum + item.pretzels, 0);
+    if (onHand > shapedTotal) {
+      const oldest = piles[0] || {};
+      const shapeDate = denverDate(oldest.ts);
+      result.push({
+        sku,
+        lot: lotCodeFromDate(shapeDate),
+        shapeDate,
+        pretzels: Math.round(onHand - shapedTotal),
+        extra: false,
+        ts: oldest.ts || '',
+      });
+      mine.forEach((item) => result.push({
+        ...item,
+        pretzels: Math.round(item.pretzels),
+      }));
+      return;
+    }
+    let need = onHand;
+    const suffix = [];
+    for (let i = mine.length - 1; i >= 0 && need > 0; i -= 1) {
+      const take = Math.min(mine[i].pretzels, need);
+      suffix.unshift({
+        ...mine[i],
+        pretzels: Math.round(take),
+      });
+      need -= take;
+    }
+    suffix.forEach((item) => result.push(item));
+  });
+  return result.filter((item) => item.pretzels > 0);
+}
+
+// The shape card's plan is scheduled work plus regular logs. Extra batches
+// stay on the extra card, so they are not also "done" on the plan.
+export function shapePlanCounts({
+  scheduledNeed = 0,
+  loggedBatches = 0,
+  extraBatches = 0,
+} = {}) {
+  const extra = Math.max(0, Number(extraBatches) || 0);
+  const logged = Number(loggedBatches) || 0;
+  const made = Math.max(0, logged - extra);
+  const need = Math.max(0, Number(scheduledNeed) || 0);
+  const total = need + made;
+  return {
+    total,
+    made,
+    left: Math.max(0, total - made),
+  };
+}
+
 function bakeCandidates({
   shapeDate,
   deliveryDate,
@@ -141,6 +277,7 @@ export function bakeDateForLot({
   bakesOnDay = null,
   dailyCap = 16,
   capacityForDay = null,
+  batches = 0,
 } = {}) {
   const candidates = bakeCandidates({
     shapeDate, deliveryDate, today, doughLifeDays, minLead, maxLead,
@@ -153,9 +290,13 @@ export function bakeDateForLot({
     }
     return dailyCap;
   };
+  const need = Math.max(0, Number(batches) || 0);
   if (bakesOnDay) {
-    const open = candidates.filter((day) => (Number(bakesOnDay[day]) || 0) < capFor(day));
-    if (open.length) return open[open.length - 1];
+    const fits = candidates.filter((day) => {
+      const used = Number(bakesOnDay[day]) || 0;
+      return used + need <= capFor(day);
+    });
+    if (fits.length) return fits[fits.length - 1];
   }
   return candidates[candidates.length - 1];
 }
@@ -202,17 +343,29 @@ function itemIsBuffer(item) {
   return names.length > 0 && names.every((name) => isBufferName(name));
 }
 
-// A same-day mix of Christkindl and a customer is two items. Only the
-// customer portion can take dough. Portions carry each customer's pretzels
-// because the merged row would otherwise hide the split.
+function portionBucket(customer) {
+  if (isChristkindlCustomer(customer)) return 'christkindl';
+  if (isBufferName(customer)) return 'buffer';
+  return 'customer';
+}
+
+// Same-day Christkindl, BUFFER, and customer lines are separate items.
+// Only the customer item is netted first. Portions carry each customer's
+// pretzels so a merged row cannot hide the split.
 export function splitChristkindlItem(item) {
   const portions = item && item.portions;
   if (!portions || !portions.length) return [item];
-  const ck = portions.filter((row) => isChristkindlCustomer(row.customer));
-  const rest = portions.filter((row) => !isChristkindlCustomer(row.customer));
-  if (!ck.length || !rest.length) return [item];
-  const part = (rows) => ({
+  const buckets = { customer: [], buffer: [], christkindl: [] };
+  portions.forEach((row) => {
+    buckets[portionBucket(row.customer)].push(row);
+  });
+  const groups = ['customer', 'buffer', 'christkindl']
+    .map((name) => buckets[name])
+    .filter((rows) => rows.length);
+  if (groups.length < 2) return [item];
+  return groups.map((rows) => ({
     ...item,
+    id: `${item.deliveryDate || ''}|${item.sku || ''}|${rows.map((row) => row.customer).join('+')}`,
     orders: rows.map((row) => row.customer),
     portions: rows,
     shapeLeftP: rows.reduce((sum, row) => sum + (Number(row.shapePretzels) || 0), 0),
@@ -220,8 +373,20 @@ export function splitChristkindlItem(item) {
     pretzels: rows.reduce((sum, row) => sum + (Number(row.shapePretzels) || 0), 0),
     coveredBake: false,
     doughLots: [],
-  });
-  return [part(rest), part(ck)];
+  }));
+}
+
+// Pool rows that share a SKU and a date are different orders. Match the
+// id copied onto the ranked row. Never guess when more than one row matches.
+export function findPoolItem(pool, key) {
+  if (!pool || !key) return null;
+  if (key.id) {
+    const hit = pool.find((item) => item.id === key.id);
+    if (hit) return hit;
+  }
+  const matches = (pool || []).filter((item) => item.sku === key.sku
+    && item.deliveryDate === key.deliveryDate);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function coverItem(item, queue, today) {
@@ -320,6 +485,7 @@ export function finalizeCoveredBakes(sched, pool, {
       .map((lot) => lot.shapeDate)
       .filter(Boolean)
       .sort()[0];
+    const batches = item.left;
     const bakeDate = bakeDateForLot({
       shapeDate,
       deliveryDate: item.deliveryDate,
@@ -327,9 +493,13 @@ export function finalizeCoveredBakes(sched, pool, {
       bakesOnDay,
       dailyCap,
       capacityForDay,
+      batches,
     });
     if (!bakeDate) return;
-    const batches = item.left;
+    const capFor = typeof capacityForDay === 'function'
+      ? Number(capacityForDay(bakeDate)) || dailyCap
+      : dailyCap;
+    const overCapacity = (bakesOnDay[bakeDate] || 0) + batches > capFor;
     item.left = 0;
     if (!plan[bakeDate]) plan[bakeDate] = [];
     plan[bakeDate].push({
@@ -338,8 +508,16 @@ export function finalizeCoveredBakes(sched, pool, {
       deliveryDates: [item.deliveryDate],
       orders: [...(item.orders || [])],
       lots: item.doughLots || null,
+      overCapacity,
+      overloaded: overCapacity,
     });
     bakesOnDay[bakeDate] = (bakesOnDay[bakeDate] || 0) + batches;
   });
   return plan;
+}
+
+// The name schedulePool calls. A 2-batch bake does not land on a day that
+// already has 15 when the cap is 16.
+export function schedulePoolPlaceCovered(sched, pool, options) {
+  return finalizeCoveredBakes(sched, pool, options);
 }

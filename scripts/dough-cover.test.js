@@ -2,20 +2,29 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import {
   applyDoughCover,
   bakeDateForLot,
   finalizeCoveredBakes,
+  findPoolItem,
   holdCoveredDough,
+  netUnbakedLots,
   releaseHeldDough,
+  schedulePoolPlaceCovered,
+  shapePlanCounts,
+  splitChristkindlItem,
   unbakedDoughLots,
 } from './dough-cover.js';
 import {
   BATCH_SIZES,
+  BFP_MAX_LEAD,
+  SHAPE_MAX_LEAD,
   attributeDeliveryCoverage,
   getInventoryReport,
   isClosedDay,
 } from './inventory.js';
+import { orderBfpAllocation, sortPriorityCustomersFirst } from './priority-customers.js';
 
 const MUSTACHE = '10oz mustache';
 const PLAIN = '7oz plain';
@@ -411,6 +420,177 @@ describe('leftover dough and buffer orders', () => {
   });
 });
 
+function shapeRow(ts, batches, extra = false) {
+  return {
+    action: 'shape_done',
+    date: SHAPE,
+    lot: '261211',
+    timeStamp: ts,
+    completions: JSON.stringify([{
+      sku: MUSTACHE,
+      batches,
+      ...(extra ? { extra: 1 } : {}),
+    }]),
+  };
+}
+
+describe('real 12/11 mustache log', () => {
+  const logs = [
+    {
+      action: 'bfp_done',
+      date: TODAY,
+      timeStamp: '2026-12-11T16:56:00.000Z',
+      completions: JSON.stringify([{ sku: MUSTACHE, batches: 2 }]),
+    },
+    shapeRow('2026-12-11T19:00:00.000Z', 4),
+    shapeRow('2026-12-11T19:10:00.000Z', -2),
+    shapeRow('2026-12-11T19:20:00.000Z', -2),
+    shapeRow('2026-12-11T20:19:00.000Z', 1),
+    shapeRow('2026-12-11T20:20:00.000Z', 1, true),
+  ];
+
+  const report = getInventoryReport({
+    productionLogs: logs,
+    productionState: {},
+    allDeliveries: [],
+    skuAliases: {},
+    latestInventoryTs: null,
+    getBatchSize: batchSize,
+  });
+  const lots = netUnbakedLots({
+    productionLogs: logs,
+    doughQueue: report.doughQueue,
+    getBatchSize: batchSize,
+  });
+  const items = {
+    [MUSTACHE]: [{
+      sku: MUSTACHE,
+      deliveryDate: DELIVERY,
+      orders: ['HandleBar'],
+      shapeLeftP: 96,
+      bfpLeftP: 96,
+      bfpWindow: { start: '2026-12-15', end: '2026-12-17' },
+    }],
+  };
+  applyDoughCover(items, lots, TODAY);
+  const hb = items[MUSTACHE][0];
+
+  it('sums +4, -2, -2, +1 regular and +1 extra into 96 on lot 261211', () => {
+    assert.equal(lots.reduce((sum, lot) => sum + lot.pretzels, 0), 96);
+    assert.ok(lots.every((lot) => lot.lot === '261211'));
+    assert.equal(lots.some((lot) => lot.extra), true);
+    assert.equal(hb.shapeLeftP, 0);
+    assert.equal(Math.ceil(hb.shapeLeftP / 48), 0);
+    assert.equal(hb.coveredBake, true);
+    assert.equal(hb.doughLots.reduce((sum, lot) => sum + lot.pretzels, 0), 96);
+  });
+
+  it('does not count the extra batch twice on today\'s shape plan', () => {
+    const plan = shapePlanCounts({
+      scheduledNeed: 0,
+      loggedBatches: 2,
+      extraBatches: 1,
+    });
+    assert.deepEqual(plan, { total: 1, made: 1, left: 0 });
+    assert.equal(report.effective.coldFerment[MUSTACHE], 96);
+    const queued = unbakedDoughLots({
+      productionLogs: logs,
+      doughQueue: report.doughQueue,
+    });
+    assert.equal(queued.reduce((sum, lot) => sum + lot.pretzels, 0), 96);
+  });
+
+  it('schedulePool places the covered bake on 12/17, and on 12/16 when 12/17 has 15', () => {
+    const pool = [{
+      sku: MUSTACHE,
+      left: 2,
+      deliveryDate: DELIVERY,
+      orders: ['HandleBar'],
+      coveredBake: true,
+      doughLots: hb.doughLots,
+    }];
+    const open = schedulePoolPlaceCovered({}, pool.map((item) => ({ ...item })), {
+      today: TODAY,
+      capacityForDay: () => 16,
+    });
+    assert.equal(open['2026-12-17'][0].batches, 2);
+    assert.equal(open['2026-12-17'][0].lots[0].lot, '261211');
+    const crowded = {
+      '2026-12-17': [{
+        sku: PLAIN, batches: 15, deliveryDates: [DELIVERY], orders: ['Other'],
+      }],
+    };
+    schedulePoolPlaceCovered(crowded, pool.map((item) => ({ ...item, left: 2 })), {
+      today: TODAY,
+      capacityForDay: () => 16,
+    });
+    assert.equal(crowded['2026-12-17'].reduce((sum, item) => sum + item.batches, 0), 15);
+    assert.equal(crowded['2026-12-16'][0].sku, MUSTACHE);
+    assert.equal(crowded['2026-12-16'][0].batches, 2);
+  });
+});
+
+describe('split rows in the scheduler', () => {
+  it('does not let a Christkindl row consume HandleBar left when sku and date match', () => {
+    const pool = [
+      {
+        id: 'ck',
+        sku: MUSTACHE,
+        deliveryDate: DELIVERY,
+        left: 2,
+        orders: ['Christkindlmarkt'],
+      },
+      {
+        id: 'hb',
+        sku: MUSTACHE,
+        deliveryDate: DELIVERY,
+        left: 2,
+        coveredBake: true,
+        orders: ['HandleBar'],
+        doughLots: [{ lot: '261211', shapeDate: SHAPE, pretzels: 96 }],
+      },
+    ];
+    const christkindl = findPoolItem(pool, { id: 'ck', sku: MUSTACHE, deliveryDate: DELIVERY });
+    christkindl.left -= 2;
+    assert.equal(pool[0].left, 0);
+    assert.equal(pool[1].left, 2);
+    assert.equal(findPoolItem(pool, { sku: MUSTACHE, deliveryDate: DELIVERY }), null);
+    const placed = schedulePoolPlaceCovered({}, pool, {
+      today: TODAY,
+      capacityForDay: () => 16,
+    });
+    assert.equal(pool[1].left, 0);
+    assert.equal(placed['2026-12-17'][0].orders[0], 'HandleBar');
+    assert.equal(placed['2026-12-17'][0].batches, 2);
+  });
+
+  it('splits a same-day BUFFER line off the customer and covers the customer', () => {
+    const items = {
+      [MUSTACHE]: [{
+        sku: MUSTACHE,
+        deliveryDate: DELIVERY,
+        orders: ['BUFFER', 'HandleBar'],
+        shapeLeftP: 192,
+        bfpLeftP: 192,
+        portions: [
+          { customer: 'BUFFER', shapePretzels: 96, bfpPretzels: 96 },
+          { customer: 'HandleBar', shapePretzels: 96, bfpPretzels: 96 },
+        ],
+      }],
+    };
+    applyDoughCover(items, [{
+      sku: MUSTACHE, lot: '261211', shapeDate: SHAPE, pretzels: 96,
+    }], TODAY);
+    const buffer = items[MUSTACHE].find((item) => item.orders[0] === 'BUFFER');
+    const customer = items[MUSTACHE].find((item) => item.orders[0] === 'HandleBar');
+    assert.equal(buffer.shapeLeftP, 96);
+    assert.equal(buffer.coveredBake, false);
+    assert.equal(customer.shapeLeftP, 0);
+    assert.equal(customer.coveredBake, true);
+    assert.equal(customer.doughLots[0].pretzels, 96);
+  });
+});
+
 describe('closed days and page wiring', () => {
   it('does not bake on 12/31', () => {
     assert.equal(isClosedDay('2026-12-31'), true);
@@ -426,15 +606,239 @@ describe('closed days and page wiring', () => {
 
   it('the production page nets lots and drops finished bakes from the pending list', () => {
     const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
+    assert.match(html, /netUnbakedLots\(/);
     assert.match(html, /applyDoughCover\(bySkuItems, doughLots, todayStr\)/);
     assert.match(html, /isChristkindlCustomer\(p\.customer\)/);
-    assert.match(html, /finalizeCoveredBakes\(sched, pool/);
+    assert.match(html, /isBufferName\(p\.customer\)/);
+    assert.match(html, /findPoolItem\(pool, a\)/);
+    assert.match(html, /schedulePoolPlaceCovered\(sched, pool/);
     assert.match(html, /!p\.coveredBake/);
     assert.match(html, /pendingBakeQuantities\(/);
+    assert.match(html, /shapePlanCounts\(/);
     const staff = html.slice(
       html.indexOf('function renderStaffDay'),
       html.indexOf('function renderWorkerDayView'),
     );
     assert.equal(staff.includes('item.origP'), false);
+  });
+});
+
+function lotsFrom(logs, deliveries = [], traySize = () => 0) {
+  const report = getInventoryReport({
+    productionLogs: logs,
+    productionState: {},
+    allDeliveries: deliveries,
+    skuAliases: {},
+    latestInventoryTs: null,
+    getBatchSize: batchSize,
+    getTraySize: traySize,
+  });
+  return {
+    report,
+    lots: netUnbakedLots({
+      productionLogs: logs,
+      doughQueue: report.doughQueue,
+      getBatchSize: batchSize,
+    }),
+  };
+}
+
+describe('counted dough and dough that already left', () => {
+  it('keeps a count when nothing is logged after it', () => {
+    const { report, lots } = lotsFrom([
+      {
+        action: 'shape_done',
+        date: '2026-12-09',
+        lot: '261209',
+        timeStamp: '2026-12-09T18:00:00.000Z',
+        completions: JSON.stringify([{ sku: MUSTACHE, batches: 2 }]),
+      },
+      {
+        action: 'inventory',
+        date: '2026-12-10',
+        timeStamp: '2026-12-10T18:00:00.000Z',
+        snapshots: JSON.stringify([{
+          sku: MUSTACHE, coldFerment: 96, frozen: 0, onHand: 0,
+        }]),
+      },
+    ]);
+    assert.equal(report.effective.coldFerment[MUSTACHE], 96);
+    assert.equal(lots.reduce((sum, lot) => sum + lot.pretzels, 0), 96);
+  });
+
+  it('drops dough a shape-only delivery already took', () => {
+    const { report, lots } = lotsFrom([
+      {
+        action: 'shape_done',
+        date: SHAPE,
+        lot: '261211',
+        timeStamp: '2026-12-11T20:00:00.000Z',
+        completions: JSON.stringify([{ sku: MUSTACHE, batches: 2 }]),
+      },
+    ], [{
+      deliveryId: 'foh-1',
+      customer: 'FOH Placeholder',
+      date: SHAPE,
+      status: 'delivered',
+      _shapeOnly: true,
+      _confirmedAt: '2026-12-11T22:00:00.000Z',
+      lineItems: JSON.stringify([{ sku: MUSTACHE, quantity: 48 }]),
+    }]);
+    assert.equal(report.effective.coldFerment[MUSTACHE], 48);
+    assert.equal(lots.reduce((sum, lot) => sum + lot.pretzels, 0), 48);
+    assert.equal(lots[0].lot, '261211');
+  });
+
+  it('drops dough a front-of-house transfer already took', () => {
+    const { report, lots } = lotsFrom([
+      {
+        action: 'shape_done',
+        date: SHAPE,
+        lot: '261211',
+        timeStamp: '2026-12-11T20:00:00.000Z',
+        completions: JSON.stringify([{ sku: MUSTACHE, batches: 2 }]),
+      },
+      {
+        action: 'foh_transfer',
+        timeStamp: '2026-12-11T21:00:00.000Z',
+        transfers: JSON.stringify([{ sku: MUSTACHE, sheets: 12 }]),
+      },
+    ], [], (sku) => (sku === MUSTACHE ? 4 : 0));
+    assert.equal(report.effective.coldFerment[MUSTACHE], 48);
+    assert.equal(lots.reduce((sum, lot) => sum + lot.pretzels, 0), 48);
+  });
+
+  it('drops dough a front-of-house sale already took', () => {
+    const { report, lots } = lotsFrom([
+      {
+        action: 'shape_done',
+        date: SHAPE,
+        lot: '261211',
+        timeStamp: '2026-12-11T20:00:00.000Z',
+        completions: JSON.stringify([{ sku: MUSTACHE, batches: 2 }]),
+      },
+      {
+        action: 'foh_sale',
+        date: SHAPE,
+        timeStamp: '2026-12-11T21:00:00.000Z',
+        completions: JSON.stringify([{ sku: MUSTACHE, units: 48 }]),
+      },
+    ]);
+    assert.equal(report.effective.coldFerment[MUSTACHE], 48);
+    assert.equal(lots.reduce((sum, lot) => sum + lot.pretzels, 0), 48);
+  });
+});
+
+describe('split ids and schedulePool', () => {
+  it('gives each split part the id the page would generate', () => {
+    const parts = splitChristkindlItem({
+      id: `${DELIVERY}|${MUSTACHE}|Christkindlmarkt+HandleBar`,
+      sku: MUSTACHE,
+      deliveryDate: DELIVERY,
+      shapeLeftP: 192,
+      bfpLeftP: 192,
+      portions: [
+        { customer: 'Christkindlmarkt', shapePretzels: 96, bfpPretzels: 96 },
+        { customer: 'HandleBar', shapePretzels: 96, bfpPretzels: 96 },
+      ],
+    });
+    assert.equal(parts[0].id, `${DELIVERY}|${MUSTACHE}|HandleBar`);
+    assert.equal(parts[1].id, `${DELIVERY}|${MUSTACHE}|Christkindlmarkt`);
+    assert.notEqual(parts[0].id, parts[1].id);
+  });
+
+  it('flags the bake over capacity when no open day can hold the whole run', () => {
+    const sched = {
+      '2026-12-15': [{ sku: PLAIN, batches: 15 }],
+      '2026-12-16': [{ sku: PLAIN, batches: 15 }],
+      '2026-12-17': [{ sku: PLAIN, batches: 15 }],
+    };
+    const pool = [{
+      sku: MUSTACHE,
+      left: 2,
+      deliveryDate: DELIVERY,
+      orders: ['HandleBar'],
+      coveredBake: true,
+      doughLots: [{ lot: '261211', shapeDate: SHAPE, pretzels: 96 }],
+    }];
+    schedulePoolPlaceCovered(sched, pool, { today: TODAY, capacityForDay: () => 16 });
+    const row = sched['2026-12-17'].find((item) => item.sku === MUSTACHE);
+    assert.equal(pool[0].left, 0);
+    assert.equal(row.batches, 2);
+    assert.equal(row.overCapacity, true);
+    assert.equal(row.overloaded, true);
+  });
+
+  it('runs schedulePool with the ids the page generates', () => {
+    const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
+    const start = html.indexOf('function schedulePool(pool, type, ctx = null)');
+    const end = html.indexOf('// Schedule shape FIRST', start);
+    const src = html.slice(start, end);
+    const today = new Date(Date.UTC(2026, 11, 11));
+    const sandbox = {
+      SCHEDULE_LOOKAHEAD: 14,
+      SHAPE_MAX_LEAD,
+      BFP_MAX_LEAD,
+      today,
+      todayStr: TODAY,
+      productionState: {},
+      toDateStr: (date) => date.toISOString().slice(0, 10),
+      addDays: (date, n) => {
+        const next = new Date(date);
+        next.setUTCDate(next.getUTCDate() + n);
+        return next;
+      },
+      daysBetween: (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000),
+      isClosedDay,
+      getBatchSize: batchSize,
+      getWorkers: () => 2,
+      batchesPerWorker: () => 8,
+      orderBfpAllocation,
+      sortPriorityCustomersFirst,
+      holdCoveredDough,
+      releaseHeldDough,
+      findPoolItem,
+      schedulePoolPlaceCovered,
+    };
+    runInNewContext(`${src}\nthis.api = schedulePool;`, sandbox);
+    const pageId = (date, sku, customers) => `${date}|${sku}|${customers.join('+')}`;
+    const pool = [
+      {
+        id: pageId(DELIVERY, PLAIN, ['Other']),
+        sku: PLAIN,
+        left: 15,
+        deliveryDate: DELIVERY,
+        window: { start: '2026-12-17', end: '2026-12-17' },
+        orders: ['Other'],
+        coveredBake: false,
+      },
+      {
+        id: pageId(DELIVERY, MUSTACHE, ['Christkindlmarkt']),
+        sku: MUSTACHE,
+        left: 2,
+        deliveryDate: DELIVERY,
+        window: { start: '2026-12-15', end: '2026-12-15' },
+        orders: ['Christkindlmarkt'],
+        coveredBake: false,
+      },
+      {
+        id: pageId(DELIVERY, MUSTACHE, ['HandleBar']),
+        sku: MUSTACHE,
+        left: 2,
+        deliveryDate: DELIVERY,
+        window: { start: '2026-12-15', end: '2026-12-17' },
+        orders: ['HandleBar'],
+        coveredBake: true,
+        doughLots: [{ lot: '261211', shapeDate: SHAPE, pretzels: 96 }],
+      },
+    ];
+    const sched = sandbox.api(pool, 'bfp', null);
+    assert.equal(pool[1].left, 0);
+    assert.equal(pool[2].left, 0);
+    assert.equal(sched['2026-12-17'].reduce((sum, item) => sum + item.batches, 0), 15);
+    const bake = sched['2026-12-16'].find((item) => item.sku === MUSTACHE);
+    assert.equal(bake.batches, 2);
+    assert.equal(bake.orders[0], 'HandleBar');
+    assert.equal(bake.overCapacity, false);
   });
 });
