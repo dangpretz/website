@@ -44,8 +44,8 @@
 // ─── BUSINESS RULES ───────────────────────────────────────────────────────
 // Edit these to match operational reality. Each is a single source of truth.
 
-export const DOUGH_AGE_WARN_DAYS = 5; // yellow aging-dough banner threshold
-export const DOUGH_AGE_FAIL_DAYS = 6; // red banner — discard or use today
+export const DOUGH_AGE_WARN_DAYS = 3; // yellow aging-dough banner threshold
+export const DOUGH_AGE_FAIL_DAYS = 4; // red banner — bake or discard. Dough is good for 4 days from shaping.
 
 // Shop closures. Full ISO dates, one entry per date — the same shape as
 // Inventory's closed_days list. Update this list each year (add the next
@@ -60,13 +60,19 @@ export const CLOSED_DAYS = [
   '2027-01-01', // New Year's Day
 ];
 
-// Shape and bake lead windows. The production page reads these so a closed
-// day is dropped from the same window the scheduler already walks.
-// Shape: 2–7 days before delivery. Bake (BFP): 1–3 days before delivery.
+// Older lead windows. The scheduler no longer caps shaping at 2–7 days
+// before delivery. Dough can be shaped any open day from today through
+// the delivery date, and the bake is within 4 days of that shape.
+// These constants stay so a caller can still ask for the old lead.
 export const SHAPE_MIN_LEAD = 2;
 export const SHAPE_MAX_LEAD = 7;
 export const BFP_MIN_LEAD = 1;
 export const BFP_MAX_LEAD = 3;
+// Product has to be shaped and baked at least this many days before it
+// ships, so it can sit in the freezer. 1 means the day before delivery.
+export const SHAPE_TO_DELIVERY_LEAD = 1;
+// How far before a delivery the closed-day check looks for an open make-day.
+export const PLANNING_LEAD_DAYS = 14;
 
 export const CLOSED_DAY_NEEDS_DATE = 'Needs new date: closed day';
 export const CLOSED_DAY_PRODUCTION = 'production lands on closed day';
@@ -782,9 +788,9 @@ function lanesForOrder(order) {
   // No line items yet: still check shape and bake so a standing order
   // shell cannot land production on a closed day.
   if (pretzel || items.length === 0) {
-    lanes.shape = openProductionDates(date, SHAPE_MIN_LEAD, SHAPE_MAX_LEAD);
+    lanes.shape = openProductionDates(date, SHAPE_TO_DELIVERY_LEAD, PLANNING_LEAD_DAYS);
     if (!isShapeOnlyDelivery(order)) {
-      lanes.bfp = openProductionDates(date, BFP_MIN_LEAD, BFP_MAX_LEAD);
+      lanes.bfp = openProductionDates(date, SHAPE_TO_DELIVERY_LEAD, PLANNING_LEAD_DAYS);
     }
   }
   return lanes;
@@ -1906,7 +1912,7 @@ export function getInventoryReport(args) {
     return when >= (confirmedAt || '');
   };
 
-  // Pretzel dough stays in the queue past 6 days so the bake screen can warn
+  // Pretzel dough stays in the queue past 4 days so the bake screen can warn
   // and still count it. Dips keep their shelf-life prune.
   const pruneNow = Date.now();
   Object.keys(doughQueue).forEach((sku) => {
