@@ -6,6 +6,8 @@ import { runInNewContext } from 'node:vm';
 import {
   applyDoughCover,
   bakeDateForLot,
+  carryForwardBatches,
+  earliestOpenShapeDemand,
   finalizeCoveredBakes,
   findPoolItem,
   holdCoveredDough,
@@ -25,6 +27,7 @@ import {
   isClosedDay,
 } from './inventory.js';
 import { orderBfpAllocation, sortPriorityCustomersFirst } from './priority-customers.js';
+import { extraBatchesBySku } from './staff-extra.js';
 
 const MUSTACHE = '10oz mustache';
 const PLAIN = '7oz plain';
@@ -840,5 +843,146 @@ describe('split ids and schedulePool', () => {
     assert.equal(bake.batches, 2);
     assert.equal(bake.orders[0], 'HandleBar');
     assert.equal(bake.overCapacity, false);
+  });
+});
+
+function mustacheShape(ts, batches, extra) {
+  const entry = { sku: MUSTACHE, batches };
+  if (extra) entry.extra = 1;
+  return {
+    action: 'shape_done',
+    date: SHAPE,
+    lot: '261211',
+    timeStamp: ts,
+    completions: JSON.stringify([entry]),
+  };
+}
+
+describe('12/11 mustache log with the 20:53 double tap', () => {
+  const logs = [
+    {
+      action: 'inventory',
+      date: '2026-12-10',
+      timeStamp: '2026-12-10T20:51:13.428Z',
+      snapshots: JSON.stringify([{
+        sku: MUSTACHE, coldFerment: 0, frozen: 0, onHand: 0,
+      }]),
+    },
+    {
+      action: 'bfp_done',
+      date: SHAPE,
+      lot: '261211',
+      timeStamp: '2026-12-11T16:56:28.563Z',
+      completions: JSON.stringify([{ sku: MUSTACHE, batches: 2 }]),
+    },
+    mustacheShape('2026-12-11T19:13:03.970Z', 1),
+    mustacheShape('2026-12-11T19:13:13.740Z', 1),
+    mustacheShape('2026-12-11T19:13:14.087Z', 1),
+    mustacheShape('2026-12-11T19:14:18.800Z', 1),
+    mustacheShape('2026-12-11T19:15:32.353Z', -1),
+    mustacheShape('2026-12-11T19:15:37.620Z', -1),
+    mustacheShape('2026-12-11T20:00:08.769Z', -1),
+    mustacheShape('2026-12-11T20:00:11.011Z', -1),
+    mustacheShape('2026-12-11T20:19:32.176Z', 1),
+    mustacheShape('2026-12-11T20:19:58.072Z', 1, true),
+    mustacheShape('2026-12-11T20:53:15.734Z', 1),
+    mustacheShape('2026-12-11T20:53:16.096Z', 1),
+    mustacheShape('2026-12-11T20:53:24.446Z', -1),
+  ];
+  const deliveries = [
+    {
+      deliveryId: 'today-hb',
+      customer: 'HandleBar',
+      date: SHAPE,
+      status: 'delivered',
+      _confirmedAt: '2026-12-11T18:19:37.325Z',
+      lineItems: JSON.stringify([{ sku: MUSTACHE, quantity: 96 }]),
+    },
+    {
+      deliveryId: 'fri-hb',
+      customer: 'HandleBar',
+      date: DELIVERY,
+      status: 'scheduled',
+      lineItems: JSON.stringify([{ sku: MUSTACHE, quantity: 96 }]),
+    },
+    {
+      deliveryId: 'next-hb',
+      customer: 'HandleBar',
+      date: '2026-12-23',
+      status: 'scheduled',
+      lineItems: JSON.stringify([{ sku: MUSTACHE, quantity: 96 }]),
+    },
+  ];
+
+  it('keeps one regular on today\'s card and carries the double tap forward', () => {
+    const demand = earliestOpenShapeDemand({
+      deliveries, sku: MUSTACHE, today: TODAY,
+    });
+    assert.equal(demand, 96);
+    const carry = carryForwardBatches({
+      productionLogs: logs,
+      sku: MUSTACHE,
+      date: SHAPE,
+      batchSize: 48,
+      demandPretzels: demand,
+    });
+    assert.equal(carry, 1);
+    const logged = logs
+      .filter((row) => row.action === 'shape_done')
+      .reduce((sum, row) => sum + JSON.parse(row.completions)[0].batches, 0);
+    const extra = extraBatchesBySku(logs, { action: 'shape_done', date: SHAPE })[MUSTACHE];
+    assert.equal(logged, 3);
+    assert.equal(extra, 1);
+    assert.deepEqual(shapePlanCounts({
+      scheduledNeed: 0,
+      loggedBatches: logged,
+      extraBatches: extra,
+      carryBatches: carry,
+    }), { total: 1, made: 1, left: 0 });
+  });
+
+  it('covers HandleBar 12/18 and leaves the next order one batch short', () => {
+    const { report, lots } = lotsFrom(logs, deliveries);
+    assert.equal(report.effective.coldFerment[MUSTACHE], 144);
+    const mustache = lots.filter((lot) => lot.sku === MUSTACHE);
+    assert.equal(mustache.reduce((sum, lot) => sum + lot.pretzels, 0), 144);
+    const items = {
+      [MUSTACHE]: [
+        {
+          sku: MUSTACHE,
+          deliveryDate: DELIVERY,
+          orders: ['HandleBar'],
+          portions: [{ customer: 'HandleBar', shapePretzels: 96, bfpPretzels: 96 }],
+          shapeLeftP: 96,
+          bfpLeftP: 96,
+          pretzels: 96,
+        },
+        {
+          sku: MUSTACHE,
+          deliveryDate: '2026-12-23',
+          orders: ['HandleBar'],
+          portions: [{ customer: 'HandleBar', shapePretzels: 96, bfpPretzels: 96 }],
+          shapeLeftP: 96,
+          bfpLeftP: 96,
+          pretzels: 96,
+        },
+      ],
+    };
+    applyDoughCover(items, mustache, TODAY);
+    const friday = items[MUSTACHE].find((item) => item.deliveryDate === DELIVERY);
+    const next = items[MUSTACHE].find((item) => item.deliveryDate === '2026-12-23');
+    assert.equal(friday.shapeLeftP, 0);
+    assert.equal(friday.coveredBake, true);
+    assert.equal(friday.doughLots[0].lot, '261211');
+    assert.equal(friday.doughLots[0].pretzels, 96);
+    assert.equal(next.shapeLeftP, 48);
+    assert.equal(Math.ceil(next.shapeLeftP / 48), 1);
+  });
+
+  it('the shape card passes carry-forward batches into the plan', () => {
+    const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
+    assert.match(html, /carryForwardBatches\(/);
+    assert.match(html, /carryBatches: carryForShape\(type, dateStr, d\.sku\)/);
+    assert.match(html, /dough-cover\.js\?v=2026-12-12-shape-card/);
   });
 });

@@ -1661,13 +1661,15 @@
   import { pretzelDeltaToAppend } from '../../scripts/stepper-delta.js?v=2026-12-09-stepper';
   import {
     applyDoughCover,
+    carryForwardBatches,
+    earliestOpenShapeDemand,
     findPoolItem,
     holdCoveredDough,
     netUnbakedLots,
     releaseHeldDough,
     schedulePoolPlaceCovered,
     shapePlanCounts,
-  } from '../../scripts/dough-cover.js?v=2026-12-11-log-net';
+  } from '../../scripts/dough-cover.js?v=2026-12-12-shape-card';
   import {
     bakeExtraLogRow,
     boxesToBatches,
@@ -4115,6 +4117,7 @@
       scheduledNeed: d.needBatches,
       loggedBatches: getCurrentPretzels(type, dateStr, d.sku) / bs,
       extraBatches: extra,
+      carryBatches: carryForShape(type, dateStr, d.sku),
     });
     const made = Math.max(0, Math.round(counts.made));
     const total = Math.max(0, Math.round(counts.total));
@@ -4383,6 +4386,26 @@
     });
   }
 
+  // A regular batch logged after the earliest open order is already covered
+  // carries forward. It is dough for a later order, not another batch on
+  // today's card. Bake rows have no carry.
+  function carryForShape(type, dateStr, sku) {
+    if (type !== 'shape') return 0;
+    return carryForwardBatches({
+      productionLogs,
+      sku,
+      date: dateStr,
+      batchSize: getBatchSize(sku),
+      demandPretzels: earliestOpenShapeDemand({
+        deliveries: allDeliveries,
+        sku,
+        today: toDateStr(new Date()),
+        skuAliases,
+      }),
+      skuAliases,
+    });
+  }
+
   // Scheduled rows stay the scheduled goal. Extra batches are listed
   // under the list instead of becoming another "Hoy: N tandas" card.
   function staffWorkItems(type, dateStr) {
@@ -4393,6 +4416,7 @@
         scheduledNeed: d.needBatches,
         loggedBatches: d.madeBatches,
         extraBatches: extra,
+        carryBatches: carryForShape(type, dateStr, d.sku),
       });
       const bs = getBatchSize(d.sku) || 1;
       return {

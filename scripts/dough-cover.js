@@ -217,15 +217,18 @@ export function netUnbakedLots({
 }
 
 // The shape card's plan is scheduled work plus regular logs. Extra batches
-// stay on the extra card, so they are not also "done" on the plan.
+// stay on the extra card. A regular batch logged after the earliest open
+// order is already covered carries forward and is not a second "done".
 export function shapePlanCounts({
   scheduledNeed = 0,
   loggedBatches = 0,
   extraBatches = 0,
+  carryBatches = 0,
 } = {}) {
   const extra = Math.max(0, Number(extraBatches) || 0);
+  const carry = Math.max(0, Number(carryBatches) || 0);
   const logged = Number(loggedBatches) || 0;
-  const made = Math.max(0, logged - extra);
+  const made = Math.max(0, logged - extra - carry);
   const need = Math.max(0, Number(scheduledNeed) || 0);
   const total = need + made;
   return {
@@ -233,6 +236,102 @@ export function shapePlanCounts({
     made,
     left: Math.max(0, total - made),
   };
+}
+
+// Walk one day's shape log. Regular batches fill the earliest open order.
+// Once that order is covered, later regular batches carry forward. An undo
+// removes the latest batch of any kind. Extras fill the order but never
+// join the main card.
+export function shapeDaySplit({
+  entries,
+  batchSize,
+  demandPretzels,
+} = {}) {
+  const step = Math.max(0, Number(batchSize) || 0);
+  const demand = Math.max(0, Number(demandPretzels) || 0);
+  const stack = [];
+  let covered = 0;
+  (entries || []).forEach((entry) => {
+    const batches = Number(entry && entry.batches) || 0;
+    const extra = !!(entry && entry.extra);
+    const steps = Math.round(Math.abs(batches));
+    if (batches > 0) {
+      for (let i = 0; i < steps; i += 1) {
+        let kind = 'card';
+        if (extra) kind = 'extra';
+        else if (demand > 0 && covered >= demand) kind = 'carry';
+        stack.push(kind);
+        covered += step;
+      }
+      return;
+    }
+    for (let i = 0; i < steps && stack.length; i += 1) {
+      stack.pop();
+      covered = Math.max(0, covered - step);
+    }
+  });
+  const count = (kind) => stack.filter((item) => item === kind).length;
+  return { card: count('card'), extra: count('extra'), carry: count('carry') };
+}
+
+export function carryForwardBatches({
+  productionLogs,
+  sku,
+  date,
+  batchSize,
+  demandPretzels,
+  skuAliases = {},
+} = {}) {
+  const entries = [];
+  (productionLogs || [])
+    .filter((row) => row && row.action === 'shape_done' && row.date === date)
+    .slice()
+    .sort((a, b) => String(a.timeStamp || '').localeCompare(String(b.timeStamp || '')))
+    .forEach((row) => {
+      readCompletions(row).forEach((entry) => {
+        if (canonSku(entry && entry.sku, skuAliases) !== sku) return;
+        const batches = Number(entry && entry.batches) || 0;
+        if (!batches) return;
+        entries.push({ batches, extra: !!(entry && entry.extra) });
+      });
+    });
+  return shapeDaySplit({ entries, batchSize, demandPretzels }).carry;
+}
+
+// Pretzels of the earliest open customer order for this SKU. Delivered,
+// cancelled, Christkindl, and BUFFER rows are not the order a regular
+// batch has to fill before the next regular one carries forward.
+export function earliestOpenShapeDemand({
+  deliveries,
+  sku,
+  today = '',
+  skuAliases = {},
+} = {}) {
+  let best = null;
+  (deliveries || []).forEach((delivery) => {
+    if (!delivery) return;
+    if (['delivered', 'picked_up', 'cancelled'].includes(delivery.status)) return;
+    const date = String(delivery.date || '').slice(0, 10);
+    if (!date || (today && date < today)) return;
+    const who = delivery.customer || delivery.location || '';
+    if (isChristkindlCustomer(who) || isBufferName(who)) return;
+    let items = [];
+    try {
+      items = JSON.parse(delivery.lineItems || '[]');
+    } catch (err) {
+      items = [];
+    }
+    if (!Array.isArray(items)) return;
+    let qty = 0;
+    items.forEach((line) => {
+      if (canonSku(line && line.sku, skuAliases) !== sku) return;
+      qty += Number(line && line.quantity) || 0;
+    });
+    if (!(qty > 0)) return;
+    if (!best || date < best.date) best = { date, pretzels: qty };
+    else if (date === best.date) best.pretzels += qty;
+  });
+  return best ? best.pretzels : 0;
 }
 
 function bakeCandidates({
