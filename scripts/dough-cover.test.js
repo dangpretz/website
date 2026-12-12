@@ -7,7 +7,7 @@ import {
   applyDoughCover,
   bakeDateForLot,
   carryForwardBatches,
-  earliestOpenShapeDemand,
+  shapeWindowDemand,
   finalizeCoveredBakes,
   findPoolItem,
   holdCoveredDough,
@@ -914,9 +914,77 @@ describe('12/11 mustache log with the 20:53 double tap', () => {
     },
   ];
 
+  it('keeps five shaped plain batches on the card when two are still planned', () => {
+    const plain = '10oz plain';
+    const plainLogs = [
+      {
+        action: 'shape_done',
+        date: SHAPE,
+        lot: '261211',
+        timeStamp: '2026-12-11T18:00:00.000Z',
+        completions: JSON.stringify([{ sku: plain, batches: 5 }]),
+      },
+      {
+        action: 'bfp_done',
+        date: SHAPE,
+        lot: '261211',
+        timeStamp: '2026-12-11T22:00:00.000Z',
+        completions: JSON.stringify([{ sku: plain, batches: 1 }]),
+      },
+    ];
+    const plainOrders = [
+      {
+        deliveryId: 'plain-early',
+        customer: 'Shop',
+        date: '2026-12-14',
+        status: 'scheduled',
+        lineItems: JSON.stringify([{ sku: plain, quantity: 96 }]),
+      },
+      {
+        deliveryId: 'plain-mid',
+        customer: 'Shop',
+        date: '2026-12-16',
+        status: 'scheduled',
+        lineItems: JSON.stringify([{ sku: plain, quantity: 96 }]),
+      },
+      {
+        deliveryId: 'plain-fri',
+        customer: 'Shop',
+        date: DELIVERY,
+        status: 'scheduled',
+        lineItems: JSON.stringify([{ sku: plain, quantity: 96 }]),
+      },
+      {
+        deliveryId: 'plain-later',
+        customer: 'Shop',
+        date: '2026-12-23',
+        status: 'scheduled',
+        lineItems: JSON.stringify([{ sku: plain, quantity: 96 }]),
+      },
+    ];
+    const demand = shapeWindowDemand({
+      deliveries: plainOrders, sku: plain, day: SHAPE,
+    });
+    assert.equal(demand, 288);
+    const carry = carryForwardBatches({
+      productionLogs: plainLogs,
+      sku: plain,
+      date: SHAPE,
+      batchSize: 48,
+      demandPretzels: demand,
+    });
+    assert.equal(carry, 0);
+    assert.deepEqual(shapePlanCounts({
+      scheduledNeed: 2,
+      loggedBatches: 5,
+      extraBatches: 0,
+      carryBatches: carry,
+    }), { total: 7, made: 5, left: 2 });
+  });
+
   it('keeps one regular on today\'s card and carries the double tap forward', () => {
-    const demand = earliestOpenShapeDemand({
-      deliveries, sku: MUSTACHE, today: TODAY,
+    const demand = shapeWindowDemand({
+      deliveries, sku: MUSTACHE, day: SHAPE,
     });
     assert.equal(demand, 96);
     const carry = carryForwardBatches({
@@ -983,6 +1051,6 @@ describe('12/11 mustache log with the 20:53 double tap', () => {
     const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
     assert.match(html, /carryForwardBatches\(/);
     assert.match(html, /carryBatches: carryForShape\(type, dateStr, d\.sku\)/);
-    assert.match(html, /dough-cover\.js\?v=2026-12-12-shape-card/);
+    assert.match(html, /dough-cover\.js\?v=2026-12-12-shape-pool/);
   });
 });

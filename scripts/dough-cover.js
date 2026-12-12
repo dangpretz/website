@@ -7,6 +7,8 @@ import {
   BFP_MAX_LEAD,
   BFP_MIN_LEAD,
   DOUGH_AGE_FAIL_DAYS,
+  SHAPE_MAX_LEAD,
+  SHAPE_MIN_LEAD,
   isBufferName,
   isChristkindlCustomer,
   isClosedDay,
@@ -238,10 +240,10 @@ export function shapePlanCounts({
   };
 }
 
-// Walk one day's shape log. Regular batches fill the earliest open order.
-// Once that order is covered, later regular batches carry forward. An undo
-// removes the latest batch of any kind. Extras fill the order but never
-// join the main card.
+// Walk one day's shape log. Regular batches fill the pooled demand for
+// that day. Once the pool is covered, later regular batches carry forward.
+// An undo removes the latest batch of any kind. Extras fill the pool but
+// never join the main card.
 export function shapeDaySplit({
   entries,
   batchSize,
@@ -298,23 +300,24 @@ export function carryForwardBatches({
   return shapeDaySplit({ entries, batchSize, demandPretzels }).carry;
 }
 
-// Pretzels of the earliest open customer order for this SKU. Delivered,
-// cancelled, Christkindl, and BUFFER rows are not the order a regular
-// batch has to fill before the next regular one carries forward.
-export function earliestOpenShapeDemand({
+// Pretzels of every open order for this SKU whose shape window includes
+// the day. A shape card pools those orders, so carry uses the pool, not
+// the earliest order alone. Delivered and cancelled rows are out.
+export function shapeWindowDemand({
   deliveries,
   sku,
-  today = '',
+  day = '',
   skuAliases = {},
 } = {}) {
-  let best = null;
+  const shapeDay = String(day || '').slice(0, 10);
+  let total = 0;
   (deliveries || []).forEach((delivery) => {
     if (!delivery) return;
     if (['delivered', 'picked_up', 'cancelled'].includes(delivery.status)) return;
     const date = String(delivery.date || '').slice(0, 10);
-    if (!date || (today && date < today)) return;
-    const who = delivery.customer || delivery.location || '';
-    if (isChristkindlCustomer(who) || isBufferName(who)) return;
+    if (!date || !shapeDay) return;
+    const window = openProductionDates(date, SHAPE_MIN_LEAD, SHAPE_MAX_LEAD);
+    if (!window.includes(shapeDay)) return;
     let items = [];
     try {
       items = JSON.parse(delivery.lineItems || '[]');
@@ -322,16 +325,12 @@ export function earliestOpenShapeDemand({
       items = [];
     }
     if (!Array.isArray(items)) return;
-    let qty = 0;
     items.forEach((line) => {
       if (canonSku(line && line.sku, skuAliases) !== sku) return;
-      qty += Number(line && line.quantity) || 0;
+      total += Number(line && line.quantity) || 0;
     });
-    if (!(qty > 0)) return;
-    if (!best || date < best.date) best = { date, pretzels: qty };
-    else if (date === best.date) best.pretzels += qty;
   });
-  return best ? best.pretzels : 0;
+  return total;
 }
 
 function bakeCandidates({

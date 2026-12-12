@@ -1662,14 +1662,14 @@
   import {
     applyDoughCover,
     carryForwardBatches,
-    earliestOpenShapeDemand,
+    shapeWindowDemand,
     findPoolItem,
     holdCoveredDough,
     netUnbakedLots,
     releaseHeldDough,
     schedulePoolPlaceCovered,
     shapePlanCounts,
-  } from '../../scripts/dough-cover.js?v=2026-12-12-shape-card';
+  } from '../../scripts/dough-cover.js?v=2026-12-12-shape-pool';
   import {
     bakeExtraLogRow,
     boxesToBatches,
@@ -4386,9 +4386,9 @@
     });
   }
 
-  // A regular batch logged after the earliest open order is already covered
-  // carries forward. It is dough for a later order, not another batch on
-  // today's card. Bake rows have no carry.
+  // A regular batch logged after every order whose shape window includes
+  // this day is already covered carries forward. The card pools those
+  // orders, so the threshold is their combined size. Bake rows have no carry.
   function carryForShape(type, dateStr, sku) {
     if (type !== 'shape') return 0;
     return carryForwardBatches({
@@ -4396,10 +4396,10 @@
       sku,
       date: dateStr,
       batchSize: getBatchSize(sku),
-      demandPretzels: earliestOpenShapeDemand({
+      demandPretzels: shapeWindowDemand({
         deliveries: allDeliveries,
         sku,
-        today: toDateStr(new Date()),
+        day: dateStr,
         skuAliases,
       }),
       skuAliases,
