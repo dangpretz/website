@@ -1,6 +1,7 @@
 /* Retail counter hours through Sun Dec 27, 2026 (America/Denver).
-   Fri–Sun 11am–6pm on Dec 11–13, Dec 18–20, and Dec 26–27.
-   Closed Christmas Eve, Christmas Day, New Year's Eve, and New Year's Day.
+   Closed this weekend, Fri–Sun Dec 18–20.
+   Next open days are Sat–Sun Dec 26–27, 11am–6pm (last day Sun Dec 27).
+   Also closed Christmas Eve, Christmas Day, New Year's Eve, and New Year's Day.
    After Dec 27 the seasonal hours notice becomes “Wholesale orders continue.”
    with a link to wholesale. Do not invent later retail hours. */
 
@@ -14,14 +15,11 @@ export const RETAIL_OPEN_DAYS = [
   '2026-12-11',
   '2026-12-12',
   '2026-12-13',
-  '2026-12-18',
-  '2026-12-19',
-  '2026-12-20',
   '2026-12-26',
   '2026-12-27',
 ];
 
-export const RETAIL_HOURS_NOTICE = 'Open Fri-Sun 11am-6pm on Dec 11-13, Dec 18-20, and Dec 26-27. '
+export const RETAIL_HOURS_NOTICE = 'Our retail shop is closed this weekend (Fri-Sun, Dec 18-20). Next open days are Sat-Sun, Dec 26-27, 11am-6pm. '
   + 'Closed Christmas Eve (Thu, Dec 24), Christmas Day (Fri, Dec 25), '
   + 'New Year\'s Eve (Thu, Dec 31), and New Year\'s Day (Fri, Jan 1). '
   + 'Our retail shop\'s last day is Sun, Dec 27; wholesale orders continue.';
@@ -29,7 +27,7 @@ export const RETAIL_HOURS_NOTICE = 'Open Fri-Sun 11am-6pm on Dec 11-13, Dec 18-2
 export const AFTER_RETAIL_LABEL = 'Wholesale orders continue.';
 
 const LEGACY_CLOSURE = /Shop closed Mon Nov 30/;
-const RETAIL_SENTENCE = /Open Fri-Sun 11am-6pm on Dec 11-13, Dec 18-20, and Dec 26-27/;
+const RETAIL_SENTENCE = /Our retail shop is closed this weekend \(Fri-Sun, Dec 18-20\)/;
 const OPEN_DAY = new Set(RETAIL_OPEN_DAYS);
 const HOURS_TIME = /11\s*am\s*[–—-]\s*[678]\s*pm/i;
 const HOURS_DAY = /fri|sunday/i;
@@ -124,5 +122,5 @@ export function applyShopClosure(doc, date) {
     hideOpenBadges(doc);
     return;
   }
-  if (day === CHRISTMAS_EVE || day === CHRISTMAS_DAY) hideOpenBadges(doc);
+  if (!OPEN_DAY.has(day)) hideOpenBadges(doc);
 }
