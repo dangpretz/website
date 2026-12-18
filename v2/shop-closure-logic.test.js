@@ -189,9 +189,19 @@ describe('retail hours dates', () => {
     RETAIL_OPEN_DAYS.forEach((day) => {
       assert.equal(openAt(`${day}T18:00:00.000Z`), true, day);
     });
+    assert.deepEqual(RETAIL_OPEN_DAYS, [
+      '2026-12-11',
+      '2026-12-12',
+      '2026-12-13',
+      '2026-12-26',
+      '2026-12-27',
+    ]);
     [
       '2026-12-10T18:00:00.000Z',
       '2026-12-14T18:00:00.000Z',
+      '2026-12-18T18:00:00.000Z',
+      '2026-12-19T18:00:00.000Z',
+      '2026-12-20T18:00:00.000Z',
       '2026-12-24T18:00:00.000Z',
       '2026-12-25T18:00:00.000Z',
       '2026-12-28T18:00:00.000Z',
@@ -254,6 +264,16 @@ describe('applyShopClosure', () => {
     assert.equal(doc.body.textContent.includes('11am–8pm'), true);
   });
 
+  it('hides the open badge on the closed Dec 18-20 weekend and keeps the hours sentence', () => {
+    ['2026-12-18T18:00:00.000Z', '2026-12-19T18:00:00.000Z', '2026-12-20T18:00:00.000Z'].forEach((iso) => {
+      const { doc } = homeDoc();
+      const notice = add(doc, doc.body, 'p', RETAIL_HOURS_NOTICE, 'shop-hours-notice');
+      applyShopClosure(doc, new Date(iso));
+      assert.equal(doc.querySelector('.hero-badge'), null, iso);
+      assert.equal(notice.textContent, RETAIL_HOURS_NOTICE, iso);
+    });
+  });
+
   it('hides the open badge on Christmas Eve and Christmas and keeps the hours sentence', () => {
     ['2026-12-24T18:00:00.000Z', '2026-12-25T18:00:00.000Z'].forEach((iso) => {
       const { doc } = homeDoc();
@@ -299,6 +319,25 @@ describe('applyPickupLinks', () => {
     assert.equal(navOrder.getAttribute('href'), pickup);
     assert.equal(doc.querySelector('.weekday-closed-note'), null);
     assert.equal(doc.querySelector('.weekday-closed-bar'), null);
+  });
+
+  it('points order buttons at catering on the closed Dec 18-20 weekend', () => {
+    ['2026-12-18T18:00:00.000Z', '2026-12-19T18:00:00.000Z', '2026-12-20T18:00:00.000Z'].forEach((iso) => {
+      const page = orderDoc();
+      applyPickupLinks(page.doc, new Date(iso));
+      assert.equal(page.hero.getAttribute('href'), './catering.html', iso);
+      assert.equal(page.navOrder.getAttribute('href'), './catering.html', iso);
+      assert.equal(
+        page.doc.querySelector('.weekday-closed-note').textContent,
+        'Closed this weekend (Fri\u2013Sun, Dec 18\u201320). Order catering here',
+        iso,
+      );
+      assert.equal(
+        page.doc.querySelector('.weekday-closed-bar').textContent,
+        'Closed this weekend (Fri\u2013Sun, Dec 18\u201320). Order catering here',
+        iso,
+      );
+    });
   });
 
   it('points order buttons at catering on a closed weekday and Christmas', () => {
@@ -380,12 +419,16 @@ describe('published pages', () => {
       const [node] = nodes;
       assert.deepEqual(node.openingHoursSpecification, [{
         '@type': 'OpeningHoursSpecification',
-        dayOfWeek: ['Friday', 'Saturday', 'Sunday'],
+        dayOfWeek: ['Saturday', 'Sunday'],
         opens: '11:00',
         closes: '18:00',
+        validFrom: '2026-12-26',
         validThrough: '2026-12-27',
       }]);
       assert.deepEqual(node.specialOpeningHoursSpecification, [
+        '2026-12-18',
+        '2026-12-19',
+        '2026-12-20',
         '2026-12-24',
         '2026-12-25',
         '2026-12-31',
@@ -404,7 +447,7 @@ describe('published pages', () => {
     const home = read('index.html');
     const location = read('location.html');
     const faq = read('faq.html');
-    const hoursLead = 'Open Fri-Sun 11am-6pm on Dec 11-13, Dec 18-20, and Dec 26-27. '
+    const hoursLead = 'Our retail shop is closed this weekend (Fri-Sun, Dec 18-20). Next open days are Sat-Sun, Dec 26-27, 11am-6pm. '
       + 'Closed Christmas Eve (Thu, Dec 24), Christmas Day (Fri, Dec 25), '
       + 'New Year\'s Eve (Thu, Dec 31), and New Year\'s Day (Fri, Jan 1). '
       + 'Our retail shop\'s last day is Sun, Dec 27;';
@@ -432,7 +475,7 @@ describe('published pages', () => {
     const prototype = readFileSync(new URL('../index2.html', import.meta.url), 'utf8');
     assert.equal(prototype.includes('src="/v2/shop-closure.js"'), true);
     assert.equal(
-      prototype.includes('Open Fri-Sun 11am-6pm on Dec 11-13, Dec 18-20, and Dec 26-27'),
+      prototype.includes('Our retail shop is closed this weekend (Fri-Sun, Dec 18-20). Next open days are Sat-Sun, Dec 26-27, 11am-6pm'),
       true,
     );
     assert.equal(prototype.includes('11am-7pm'), false);
@@ -455,7 +498,7 @@ describe('published pages', () => {
     const signage = readFileSync(new URL('./signage/menu.html', import.meta.url), 'utf8');
     assert.equal(signage.includes('Shop closed Mon Nov 30'), false);
     assert.equal(
-      signage.includes('Open Fri-Sun 11am-6pm on Dec 11-13, Dec 18-20, and Dec 26-27'),
+      signage.includes('Closed this weekend (Fri-Sun, Dec 18-20). Next open Sat-Sun, Dec 26-27, 11am-6pm. Last day Sun, Dec 27.'),
       true,
     );
     assert.equal(signage.includes('11am-7pm'), false);

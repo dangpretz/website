@@ -1,9 +1,9 @@
 /* Pickup ordering (America/Denver) uses the existing Cash App links.
-   Those links stay on the open retail days (Dec 11–13, Dec 18–20,
-   Dec 26–27). Every other day through Dec 27 points ORDER NOW / Order
-   Online at catering. After Sun Dec 27 the note is only that wholesale
-   orders continue. Cash App still decides whether the menu accepts an
-   order. Do not add a new online-ordering link. */
+   Those links stay on the open retail days (Dec 11–13 and Dec 26–27).
+   The shop is closed Fri–Sun, Dec 18–20. Every other day through Dec 27
+   points ORDER NOW / Order Online at catering. After Sun Dec 27 the note
+   is only that wholesale orders continue. Cash App still decides whether
+   the menu accepts an order. Do not add a new online-ordering link. */
 import {
   CHRISTMAS_DAY,
   CHRISTMAS_EVE,
@@ -26,9 +26,12 @@ function currentDate() {
   return new Date();
 }
 
+const CLOSED_THIS_WEEKEND = new Set(['2026-12-18', '2026-12-19', '2026-12-20']);
+
 function closedLabel(day) {
   if (day === CHRISTMAS_EVE) return 'Closed Christmas Eve. ';
   if (day === CHRISTMAS_DAY) return 'Closed Christmas Day. ';
+  if (CLOSED_THIS_WEEKEND.has(day)) return 'Closed this weekend (Fri\u2013Sun, Dec 18\u201320). ';
   return 'Closed Mon\u2013Thu. ';
 }
 
