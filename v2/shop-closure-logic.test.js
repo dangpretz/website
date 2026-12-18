@@ -327,16 +327,8 @@ describe('applyPickupLinks', () => {
       applyPickupLinks(page.doc, new Date(iso));
       assert.equal(page.hero.getAttribute('href'), './catering.html', iso);
       assert.equal(page.navOrder.getAttribute('href'), './catering.html', iso);
-      assert.equal(
-        page.doc.querySelector('.weekday-closed-note').textContent,
-        'Closed this weekend (Fri\u2013Sun, Dec 18\u201320). Order catering here',
-        iso,
-      );
-      assert.equal(
-        page.doc.querySelector('.weekday-closed-bar').textContent,
-        'Closed this weekend (Fri\u2013Sun, Dec 18\u201320). Order catering here',
-        iso,
-      );
+      assert.equal(page.doc.querySelector('.weekday-closed-note'), null, iso);
+      assert.equal(page.doc.querySelector('.weekday-closed-bar'), null, iso);
     });
   });
 

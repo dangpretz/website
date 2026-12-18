@@ -71,19 +71,23 @@ export default function applyPickupLinks(doc, date) {
   if (isRetailOpenDay(date)) return;
 
   const retailEnded = day > RETAIL_LAST_DAY;
+  // The weekend closure is already in the static hours banner. Injecting a
+  // nav bar and button notes after load shifts the hero and fails the
+  // performance check. Pickup links still move to catering.
+  const bannerAlreadySays = CLOSED_THIS_WEEKEND.has(day);
   Array.from(doc.querySelectorAll('a')).forEach((link) => {
     const href = link.getAttribute('href') || '';
     if (!href.includes('cash.app/order/')) return;
     link.setAttribute('href', CATERING);
     const next = link.nextElementSibling;
     const alreadyNoted = next && next.classList && next.classList.contains('weekday-closed-note');
-    if (!link.closest('.nav-links') && !alreadyNoted) {
+    if (!bannerAlreadySays && !link.closest('.nav-links') && !alreadyNoted) {
       link.insertAdjacentElement('afterend', note(doc, day, retailEnded));
     }
   });
 
   const nav = doc.querySelector('.site-nav');
-  if (nav && !nav.querySelector('.weekday-closed-bar')) {
+  if (!bannerAlreadySays && nav && !nav.querySelector('.weekday-closed-bar')) {
     const bar = doc.createElement('p');
     bar.className = 'weekday-closed-bar';
     if (retailEnded) {
