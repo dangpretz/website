@@ -997,17 +997,39 @@
     }
     .box-row.packed { background: #EAF3DE; border-color: var(--green); }
     .camera-panel { margin-top: 12px; }
+    .camera-stage { position: relative; }
     .camera-panel video {
       width: 100%; max-height: 42vh; background: #111; border-radius: 12px; object-fit: cover;
+      display: block;
     }
+    .camera-flash {
+      pointer-events: none; position: absolute; inset: 0; border-radius: 12px;
+      opacity: 0; transition: opacity 0.12s ease;
+    }
+    .camera-flash.match { background: rgba(42, 122, 42, 0.45); opacity: 1; }
+    .camera-flash.pending { background: rgba(196, 154, 46, 0.42); opacity: 1; }
     .scan-toast {
-      position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 80;
+      position: fixed; left: 12px; right: 12px; top: 72px; z-index: 120;
       background: var(--dark); color: #fff; border-radius: 12px; padding: 14px 16px;
       font: 700 16px 'Manrope', sans-serif;
     }
+    .scan-toast.match { background: #2a7a2a; }
+    .scan-toast.pending { background: #8a6a1f; }
+    .scan-toast.error { background: #C41E1E; }
     .scan-row {
-      display: flex; flex-direction: column; gap: 4px; width: 100%;
+      display: flex; flex-direction: row; align-items: center; justify-content: space-between;
+      gap: 8px; width: 100%; min-height: 48px;
       padding: 12px 0; border-bottom: 1px solid var(--gray-2); font-size: 16px;
+    }
+    .scan-row-main { flex: 1; min-width: 0; }
+    .scan-row-pending { color: #8a6a1f; }
+    .scan-pending-tag {
+      display: inline-block; padding: 2px 6px; border-radius: 999px;
+      background: #f4e4b8; color: #6a5010; font: 700 11px 'Manrope', sans-serif;
+    }
+    .scan-raw-code {
+      display: block; font: 500 12px 'Courier New', monospace; color: var(--gray-4);
+      word-break: break-all;
     }
     .plain-note { margin-top: 8px; }
     .week-task {
@@ -1749,9 +1771,13 @@
     weekdayName,
     weeklyOutlook,
   } from '../../scripts/boh-tasks.js?v=2026-12-09-short';
-  import { INGREDIENT_CATALOG } from '../../scripts/ingredient-catalog.js?v=2026-12-09-scan';
-  import { acceptScan, lotCodeFromDate, matchIngredient, traceIngredient } from '../../scripts/barcode-parse.js?v=2026-12-09-lots';
-  import { openRearCamera } from '../../scripts/barcode-camera.js?v=2026-12-09-scan';
+  import { INGREDIENT_CATALOG, resolveIngredients } from '../../scripts/ingredient-catalog.js?v=2026-12-22-scan';
+  import { acceptScan, lotCodeFromDate, matchIngredient, traceIngredient } from '../../scripts/barcode-parse.js?v=2026-12-22-scan';
+  import { openRearCamera } from '../../scripts/barcode-camera.js?v=2026-12-22-scan';
+  import {
+    buildScanRow, buildUndoRow, denverScanDate, groupShapeIngredients,
+    ingredientDisplayName, latestGroupItem, matchedCountToday, resolveShapeIngredients,
+  } from '../../scripts/shape-ingredient-scan.js?v=2026-12-22-scan';
 
   // Shape-only catering + box expansion. ENABLED BY DEFAULT — catering
   // boxes (Catering: ...) and FOH Placeholder deliveries skip BFP and
@@ -1838,6 +1864,7 @@
   const DELIVERY_LOG   = '/dangpretz/delivery-planner';
   const PRODUCTION_LOG = '/dangpretz/production';
   const SHAPE_INGREDIENTS_LOG = '/dangpretz/shape-ingredients';
+  const RECEIVING_LOG = '/dangpretz/receiving';
 
   // BATCH_SIZES, CASE_SIZES, TRAY_SIZES, FOH_SKUS, BAKE_GROUPS imported from shared module.
 
@@ -3107,58 +3134,40 @@
   // change the batch log. Recipe use is still deducted when a dough batch
   // is logged (shape_done), in inventory.js. 'label_product' still renames
   // a barcode everywhere. Scans are barcodes only — no photos.
-  function resolveShapeIngredients() {
-    const voided = new Set();
-    const labels = {};
-    const items = [];
-    shapeIngredientLogs.forEach((row) => {
-      if (row.action === 'void') { voided.add(row.itemId); return; }
-      if (row.action === 'label_product') { if (row.barcode) labels[row.barcode] = row.productName || ''; return; }
-      if (row.action === 'scan') {
-        items.push({
-          itemId: row.itemId,
-          date: row.date || '',
-          team: row.team || '',
-          staffName: row.staffName || '',
-          barcode: row.barcode || '',
-          ingredientName: row.ingredientName || '',
-          lot: row.lot || '',
-          supplierLot: row.supplierLot || '',
-          expiry: row.expiry || '',
-          timeStamp: row.timeStamp || '',
-        });
-      }
-    });
-    return items.filter((i) => !voided.has(i.itemId)).map((i) => ({
-      ...i,
-      productName: labels[i.barcode] || i.ingredientName || '',
-    }));
+  function currentScanCatalog() {
+    if (receivingLogs.length) return resolveIngredients(receivingLogs, { includeArchived: true });
+    return INGREDIENT_CATALOG;
   }
 
-  function generateIngredientId() {
-    return typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `ing-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-  }
-
-  // DOM-safe fragment for the per-SKU input/list pairing (SKU names contain
-  // spaces/periods/etc. that aren't valid as-is in a selector).
-  function ingredientSkuSlug(sku) {
-    return String(sku).toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  }
-
-  function ingredientRowHtml(item) {
-    const name = item.productName || tx('sin identificar', 'unidentified');
-    return `<div class="scan-row" data-item-id="${esc(item.itemId)}" style="display:flex;justify-content:space-between;gap:8px;align-items:center;min-height:48px">
-      <strong style="font-size:16px">${esc(name)}</strong>
-      <button type="button" class="undo-action" style="width:auto;min-height:48px;margin:0" data-void-ingredient="${esc(item.itemId)}">${esc(tx('Quitar', 'Remove'))}</button>
+  function ingredientRowHtml(group) {
+    const pending = group.status === 'pending';
+    const name = ingredientDisplayName(group, appLang);
+    const countLabel = group.count > 1 ? ` ×${group.count}` : '';
+    const pendingTag = pending
+      ? `<span class="scan-pending-tag">${esc(tx('Pendiente', 'Pending'))}</span>`
+      : '';
+    const title = pending
+      ? pendingTag
+      : `<strong style="font-size:16px">${esc(name)}${esc(countLabel)}</strong>`;
+    const rawLine = pending
+      ? `<span class="scan-raw-code">${esc(group.rawBarcode || '')}</span>`
+      : '';
+    const countOnPending = pending && group.count > 1
+      ? `<strong style="font-size:16px"> ×${group.count}</strong>`
+      : '';
+    return `<div class="scan-row${pending ? ' scan-row-pending' : ''}" data-group-key="${esc(group.key)}">
+      <div class="scan-row-main">
+        ${title}${countOnPending}
+        ${rawLine}
+      </div>
+      <button type="button" class="undo-action" style="width:auto;min-height:48px;margin:0;flex-shrink:0" data-void-group="${esc(group.key)}">${esc(tx('−1 / Deshacer', '−1 / Undo'))}</button>
     </div>`;
   }
 
   function ingredientListHtml(dateStr) {
-    const todays = resolveShapeIngredients()
-      .filter((i) => i.date === dateStr)
-      .sort((a, b) => b.timeStamp.localeCompare(a.timeStamp));
-    if (!todays.length) return '';
-    return todays.map(ingredientRowHtml).join('');
+    const groups = groupShapeIngredients(resolveShapeIngredients(shapeIngredientLogs), dateStr);
+    if (!groups.length) return '';
+    return groups.map(ingredientRowHtml).join('');
   }
 
   function renderDayScan(dateStr) {
@@ -3171,8 +3180,11 @@
       </button>
       <p class="staff-empty" id="camera-message" style="color:var(--dark)"></p>
       <div class="camera-panel" id="camera-panel" hidden>
-        <video id="scan-video" playsinline muted autoplay></video>
-        <p class="staff-empty" id="camera-status" style="color:var(--dark)">${esc(tx('Apunta al código', 'Point at the code'))}</p>
+        <div class="camera-stage">
+          <video id="scan-video" playsinline muted autoplay></video>
+          <div class="camera-flash" id="camera-flash" hidden></div>
+        </div>
+        <p class="staff-empty" id="camera-status" style="color:var(--dark)">${esc(tx('Apunta al código. Toca para enfocar.', 'Point at the code. Tap to focus.'))}</p>
         <button type="button" class="primary-action" data-camera-done>${esc(tx('Listo', 'Done'))}</button>
       </div>
       <div id="scan-list">${ingredientListHtml(dateStr)}</div>
@@ -3187,59 +3199,86 @@
   const recentScans = new Map();
   let cameraHandle = null;
 
-  function beepScan() {
-    try {
-      const ctx = new AudioContext();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.frequency.value = 880;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      gain.gain.value = 0.08;
-      osc.start();
-      osc.stop(ctx.currentTime + 0.08);
-      setTimeout(() => ctx.close(), 300);
-    } catch (err) { /* no audio */ }
-    try { if (navigator.vibrate) navigator.vibrate(80); } catch (err) { /* no vibrate */ }
+  function beepTone(frequency, duration, startAt) {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = frequency;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    gain.gain.value = 0.08;
+    osc.start(ctx.currentTime + startAt);
+    osc.stop(ctx.currentTime + startAt + duration);
+    setTimeout(() => ctx.close(), Math.round((startAt + duration) * 1000) + 250);
   }
 
-  function showScanToast(name) {
+  function beepScan(kind) {
+    try {
+      if (kind === 'pending') {
+        beepTone(520, 0.07, 0);
+        setTimeout(() => {
+          try { beepTone(660, 0.07, 0); } catch (err) { /* no audio */ }
+        }, 110);
+      } else {
+        beepTone(880, 0.08, 0);
+      }
+    } catch (err) { /* no audio */ }
+    try {
+      if (navigator.vibrate) navigator.vibrate(kind === 'pending' ? [40, 50, 40] : 80);
+    } catch (err) { /* no vibrate */ }
+  }
+
+  function flashCamera(kind) {
+    const flash = document.getElementById('camera-flash');
+    if (!flash) return;
+    flash.hidden = false;
+    flash.className = `camera-flash ${kind}`;
+    setTimeout(() => {
+      flash.className = 'camera-flash';
+      flash.hidden = true;
+    }, 180);
+  }
+
+  function showScanToast(text, kind) {
     document.querySelectorAll('.scan-toast').forEach((node) => node.remove());
     const toast = document.createElement('div');
-    toast.className = 'scan-toast';
-    toast.textContent = name;
+    toast.className = `scan-toast ${kind || ''}`.trim();
+    toast.textContent = text;
     document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 1600);
+    setTimeout(() => toast.remove(), 1800);
   }
 
   async function recordIngredientScan(dateStr, raw) {
     if (!acceptScan(raw, recentScans, Date.now())) return;
-    const match = matchIngredient(raw, INGREDIENT_CATALOG);
+    const match = matchIngredient(raw, currentScanCatalog(), {
+      receivingLogs,
+      shapeLogs: shapeIngredientLogs,
+    });
     const session = getSessionUnlock();
-    const entry = {
-      action: 'scan',
-      itemId: generateIngredientId(),
-      date: dateStr,
-      team: 'shape',
-      staffName: (session && (session.name || session.staffRef)) || '',
-      staffRef: (session && session.staffRef) || '',
-      barcode: match.raw,
-      ingredientId: match.id,
-      ingredientName: match.name,
-      lot: lotCodeFromDate(dateStr),
-      supplierLot: match.lot || '',
-      expiry: match.expiry || '',
-      timeStamp: new Date().toISOString(),
-    };
+    const entry = buildScanRow({
+      raw,
+      match,
+      date: dateStr || denverScanDate(),
+      session,
+    });
     shapeIngredientLogs.push(entry);
     refreshDayScan(dateStr);
-    beepScan();
-    showScanToast(match.name);
+    const pending = entry.status === 'pending';
+    beepScan(pending ? 'pending' : 'match');
+    flashCamera(pending ? 'pending' : 'match');
+    if (pending) {
+      showScanToast(tx('✓ Capturado — Pendiente de mapear', '✓ Captured — Pending mapping'), 'pending');
+    } else {
+      const resolved = resolveShapeIngredients(shapeIngredientLogs);
+      const count = matchedCountToday(resolved, entry.productId, entry.date);
+      const name = ingredientDisplayName(entry, appLang);
+      showScanToast(tx(`✓ ${name} registrada (${count} hoy)`, `✓ ${name} logged (${count} today)`), 'match');
+    }
     try { await appendLog(SHAPE_INGREDIENTS_LOG, entry); }
     catch (err) {
       shapeIngredientLogs = shapeIngredientLogs.filter((row) => row !== entry);
       refreshDayScan(dateStr);
-      showStepperError();
+      showScanToast(tx('No se guardó. Revisa la conexión.', "That didn't save. Check the connection."), 'error');
     }
   }
 
@@ -3259,17 +3298,21 @@
     });
     const list = document.getElementById('scan-list');
     if (list) {
-      list.querySelectorAll('[data-void-ingredient]').forEach((btn) => {
+      list.querySelectorAll('[data-void-group]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          const itemId = btn.dataset.voidIngredient;
-          const entry = { action: 'void', itemId, timeStamp: new Date().toISOString() };
+          const dateStr = toDateStr(currentDate);
+          const groups = groupShapeIngredients(resolveShapeIngredients(shapeIngredientLogs), dateStr);
+          const group = groups.find((row) => row.key === btn.dataset.voidGroup);
+          const item = latestGroupItem(group);
+          if (!item) return;
+          const entry = buildUndoRow(item);
           shapeIngredientLogs.push(entry);
-          refreshDayScan(toDateStr(currentDate));
+          refreshDayScan(dateStr);
           try { await appendLog(SHAPE_INGREDIENTS_LOG, entry); }
           catch (err) {
             shapeIngredientLogs = shapeIngredientLogs.filter((row) => row !== entry);
-            refreshDayScan(toDateStr(currentDate));
-            showStepperError();
+            refreshDayScan(dateStr);
+            showScanToast(tx('No se guardó. Revisa la conexión.', "That didn't save. Check the connection."), 'error');
           }
         });
       });
@@ -6831,7 +6874,7 @@
     if (!host) return;
     const text = String(query || '').trim();
     if (!text) { host.innerHTML = ''; return; }
-    const scans = resolveShapeIngredients();
+    const scans = resolveShapeIngredients(shapeIngredientLogs);
     const packs = (productionLogs || []).filter((row) => row.action === 'case_packed');
     const rows = traceIngredient({ query: text, scans, packs, deliveries: allDeliveries });
     if (!rows.length) {
@@ -8016,6 +8059,7 @@
   // the production log. See resolveShapeIngredients() for how scan/void/
   // label_product rows combine into the list shown per day.
   let shapeIngredientLogs = [];
+  let receivingLogs = [];
   let shapeIngredientsStatus = 'loading';
   let staffLoadGen = 0;
   let staffLoadController = null;
@@ -8098,6 +8142,17 @@
     }
   }
 
+  async function loadReceivingCatalog(signal) {
+    try {
+      const logs = await fetchLog(RECEIVING_LOG, { signal });
+      receivingLogs = Array.isArray(logs) ? logs : [];
+      await writeCachedLog(RECEIVING_LOG, receivingLogs);
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+      if (!receivingLogs.length) receivingLogs = [];
+    }
+  }
+
   async function loadProduction(signal) {
     const logs = await fetchLog(PRODUCTION_LOG, { signal });
     applyProductionLogs(logs);
@@ -8119,12 +8174,14 @@
       const cachedD = await readCachedLog(DELIVERY_LOG);
       const cachedP = await readCachedLog(PRODUCTION_LOG);
       const cachedS = await readCachedLog(SHAPE_INGREDIENTS_LOG);
+      const cachedR = await readCachedLog(RECEIVING_LOG);
       if (gen !== staffLoadGen) return;
       if (cachedD && cachedP) {
         applyDeliveryLogs(cachedD);
         applyProductionLogs(cachedP);
         if (cachedS) applyShapeLogs(cachedS);
         else shapeIngredientsStatus = 'loading';
+        if (cachedR) receivingLogs = cachedR;
         paintSchedule();
         staffHasPainted = true;
       } else {
@@ -8146,7 +8203,9 @@
       staffHasPainted = true;
       watch.finish();
       hideRefreshBanner();
-      await Promise.all([loadSkus(), loadCheeseConsumption(), loadShapeIngredients(signal)]);
+      await Promise.all([
+        loadSkus(), loadCheeseConsumption(), loadShapeIngredients(signal), loadReceivingCatalog(signal),
+      ]);
       if (gen !== staffLoadGen) return;
       if (!_isInputBusy()) paintSchedule();
     } catch (err) {
@@ -8354,7 +8413,10 @@
     // already sees diffs on saveStock; soft-refreshes there are silent.
     const prevSched = (_isWorkerView && _workerDiffArmed) ? schedule : null;
     try {
-      await Promise.all([loadDeliveries(), loadProduction(), loadSkus(), loadCheeseConsumption(), loadShapeIngredients()]);
+      await Promise.all([
+        loadDeliveries(), loadProduction(), loadSkus(), loadCheeseConsumption(),
+        loadShapeIngredients(), loadReceivingCatalog(),
+      ]);
       resolveDeliveriesNow();
       schedule = buildOptimalSchedule();
       // Skip render if user just started typing during the network call
