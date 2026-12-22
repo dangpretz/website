@@ -1770,6 +1770,8 @@ async function handleFohCalendar(request, env) {
     latestInventoryTs: prod.latestInventoryTs,
     getBatchSize: meta.getBatchSize,
   });
+  // dough_discard rows are replayed inside getInventoryReport: FIFO cooler
+  // dough comes off and frozen stock stays unchanged. Undo is negative pieces.
 
   // Per-dip Square consumption (single Square scan returns all 5 dips).
   // Fail-soft: if Square errors, retail dips fall through to 0/day demand
@@ -1993,6 +1995,7 @@ async function collectFohCalEventList(env) {
     latestInventoryTs: prod.latestInventoryTs,
     getBatchSize: meta.getBatchSize,
   });
+  // dough_discard is applied in getInventoryReport (FIFO dough out, no frozen).
 
   let dailyAvg = 0;
   if (FOH_CAL_WALK_IN_ENABLED) {
