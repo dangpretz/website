@@ -25,6 +25,8 @@
 // ║                      → fr += that rest                                   ║
 // ║   foh_transfer +N    → cf -= N×ts (cap 0, FIFO oldest first; NO fr)      ║
 // ║                        then frozen. Unchanged.                           ║
+// ║   dough_discard +N   → cf -= pieces (cap 0, FIFO oldest; NO frozen)      ║
+// ║                        Undo is negative pieces and restores those piles. ║
 // ║   confirmed delivery → pretzels: frozen, then cold-ferment dough         ║
 // ║                        dips: on hand, then the made bucket (cf)          ║
 // ║                        shape-only (catering, FOH Placeholder): unchanged ║
@@ -1360,13 +1362,32 @@ function buildCountBaselines(productionLogs, skuAliases) {
 function consumeDoughQueue(doughQueue, key, amount) {
   if (!doughQueue[key]) doughQueue[key] = [];
   let left = Math.max(0, amount);
+  const taken = [];
   while (left > 0 && doughQueue[key].length > 0) {
     const oldest = doughQueue[key][0];
     const take = Math.min(oldest.pretzels, left);
     oldest.pretzels -= take;
     left -= take;
+    taken.push({
+      ts: oldest.ts,
+      pretzels: take,
+      fromCount: !!oldest.fromCount,
+    });
     if (oldest.pretzels <= 0) doughQueue[key].shift();
   }
+  return taken;
+}
+
+function restoreDoughSlices(doughQueue, key, slices) {
+  if (!doughQueue[key]) doughQueue[key] = [];
+  (slices || []).slice().reverse().forEach((slice) => {
+    if (!slice || !(slice.pretzels > 0)) return;
+    doughQueue[key].unshift({
+      ts: slice.ts || '',
+      pretzels: slice.pretzels,
+      fromCount: !!slice.fromCount,
+    });
+  });
 }
 
 function restoreDoughQueue(doughQueue, key, amount, ts) {
@@ -1485,7 +1506,11 @@ export function getInventoryReport(args) {
       ageTs: base.ageTs || '',
     };
     const ageTs = base.ageTs || base.countTs || new Date(0).toISOString();
-    doughQueue[sku] = base.coldFerment > 0 ? [{ ts: ageTs, pretzels: base.coldFerment }] : [];
+    doughQueue[sku] = base.coldFerment > 0
+      ? [{
+        ts: ageTs, pretzels: base.coldFerment, fromCount: true,
+      }]
+      : [];
     if (base.countDate && (!latestInvDate || base.countDate > latestInvDate)) latestInvDate = base.countDate;
     if (base.countTs && base.countTs > latestTs) latestTs = base.countTs;
   });
@@ -1497,8 +1522,10 @@ export function getInventoryReport(args) {
   const bfpOverbakeEvents = [];
   const fohOverPullEvents = [];
   const fohSaleShortfallEvents = [];
+  const doughDiscardEvents = [];
   const credits = [];
   const bakeStack = [];
+  const discardStack = [];
   const noStock = [];
   const deductionExplanations = [];
 
@@ -1513,7 +1540,8 @@ export function getInventoryReport(args) {
   (productionLogs || []).forEach((row) => {
     if (!row || !row.action) return;
     if (row.action === 'shape_done' || row.action === 'bfp_done' || row.action === 'cheese_done'
-      || row.action === 'foh_transfer' || row.action === 'foh_sale') {
+      || row.action === 'foh_transfer' || row.action === 'foh_sale'
+      || row.action === 'dough_discard') {
       events.push(row);
     }
   });
@@ -1539,7 +1567,7 @@ export function getInventoryReport(args) {
   });
   const eventRank = (action) => {
     if (action === '__delivery') return 2;
-    if (action === 'bfp_done') return 1;
+    if (action === 'bfp_done' || action === 'dough_discard') return 1;
     return 0;
   };
   events.sort((a, b) => {
@@ -1781,6 +1809,76 @@ export function getInventoryReport(args) {
       return;
     }
 
+    if (row.action === 'dough_discard') {
+      const key = canonicalSkuKey(row.sku, aliases);
+      if (!key || countedBefore(baselines, key, ts)) return;
+      const pieces = Math.round(Number(row.pieces) || 0);
+      if (!pieces) return;
+      if (pieces > 0) {
+        const real = Math.min(pieces, Math.max(0, cf[key] || 0));
+        cf[key] = Math.max(0, (cf[key] || 0) - real);
+        const slices = consumeDoughQueue(doughQueue, key, real);
+        discardStack.push({
+          sku: key,
+          pieces: real,
+          slices,
+          trays: Number(row.trays) || 0,
+          note: row.note || '',
+          date: row.date || '',
+          ts: ts || '',
+          id: row.id || '',
+        });
+        doughDiscardEvents.push({
+          sku: key,
+          pieces: real,
+          trays: Number(row.trays) || 0,
+          note: row.note || '',
+          date: row.date || '',
+          ts: ts || '',
+          id: row.id || '',
+        });
+        return;
+      }
+      let toUndo = -pieces;
+      while (toUndo > 0) {
+        let idx = -1;
+        for (let i = discardStack.length - 1; i >= 0; i -= 1) {
+          if (discardStack[i].sku === key && discardStack[i].pieces > 0) {
+            idx = i;
+            break;
+          }
+        }
+        if (idx === -1) {
+          cf[key] = (cf[key] || 0) + toUndo;
+          restoreDoughQueue(doughQueue, key, toUndo, ts);
+          toUndo = 0;
+          break;
+        }
+        const effect = discardStack[idx];
+        const undoReal = Math.min(effect.pieces, toUndo);
+        const restored = [];
+        let left = undoReal;
+        while (left > 0 && effect.slices.length > 0) {
+          const last = effect.slices[effect.slices.length - 1];
+          const take = Math.min(last.pretzels, left);
+          last.pretzels -= take;
+          left -= take;
+          restored.push({
+            ts: last.ts,
+            pretzels: take,
+            fromCount: !!last.fromCount,
+          });
+          if (last.pretzels <= 0) effect.slices.pop();
+        }
+        restoreDoughSlices(doughQueue, key, restored.reverse());
+        cf[key] = (cf[key] || 0) + undoReal;
+        effect.pieces -= undoReal;
+        toUndo -= undoReal;
+        if (effect.pieces <= 0) discardStack.splice(idx, 1);
+      }
+      return;
+    }
+
     if (row.action === 'cheese_done') {
       let comps = [];
       try { comps = JSON.parse(row.completions || '[]'); } catch (err) { comps = []; }
@@ -1989,6 +2087,15 @@ export function getInventoryReport(args) {
       unloggedBakes,
       noStockShipments,
       openTabs,
+      doughDiscards: discardStack.filter((entry) => entry.pieces > 0).map((entry) => ({
+        sku: entry.sku,
+        pieces: entry.pieces,
+        trays: entry.trays || 0,
+        note: entry.note || '',
+        date: entry.date || '',
+        ts: entry.ts || '',
+        id: entry.id || '',
+      })),
     },
     shipOutTabs,
     snapshot: {

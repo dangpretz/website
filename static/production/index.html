@@ -1287,6 +1287,31 @@
       font: 700 16px/1.35 'Manrope', sans-serif;
       min-height: 56px; cursor: pointer;
     }
+    .old-dough-card {
+      background: var(--red); color: #fff; border-radius: 14px;
+      padding: 14px 12px 12px; margin: 0 0 12px;
+    }
+    .old-dough-card h2 {
+      font: 800 18px/1.3 'Manrope', sans-serif; margin: 0 2px 6px; color: #fff;
+    }
+    .old-dough-sub {
+      font: 600 16px/1.35 'Manrope', sans-serif; color: #fff; margin: 0 2px 10px;
+    }
+    .old-dough-row {
+      background: #fff; color: var(--dark); border-radius: 12px;
+      padding: 12px; margin: 0 0 10px;
+    }
+    .old-dough-row:last-child { margin-bottom: 0; }
+    .old-dough-line {
+      font: 700 16px/1.35 'Manrope', sans-serif; color: var(--dark); margin: 0 0 8px;
+    }
+    .old-dough-card .primary-action { margin-top: 8px; }
+    .old-dough-discard {
+      display: block; width: 100%; min-height: 48px; margin-top: 8px; padding: 10px 14px;
+      background: #fff; color: var(--red); border: 1.5px solid var(--red);
+      border-radius: 12px; font: 700 16px 'Manrope', sans-serif; cursor: pointer;
+    }
+    .old-dough-card .undo-action { margin-top: 8px; }
     .age-line {
       font: 700 16px/1.35 'Manrope', sans-serif; color: #fff; margin: 0 2px 8px;
     }
@@ -1620,7 +1645,16 @@
     CLOSED_DAY_PRODUCTION,
     closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
     isChristkindlCustomer, relocateClosedMakeDay,
-  } from '../../scripts/inventory.js?v=2026-12-12-shape-ahead';
+  } from '../../scripts/inventory.js?v=2026-12-22-old-dough';
+  import {
+    doughDiscardLogRow,
+    oldDoughActionsForDate,
+    oldDoughAlertRows,
+    oldDoughBakeLogRow,
+    oldDoughCardCopy,
+    oldDoughRowText,
+    trayCountFor,
+  } from '../../scripts/old-dough.js?v=2026-12-22-old-dough';
   import {
     WEEKLY_COUNT_SKUS,
     caseSizeForCount,
@@ -4367,6 +4401,67 @@
     }))}</p>`).join('');
   }
 
+  function oldDoughPendingRows() {
+    try {
+      return oldDoughAlertRows({
+        doughQueue: getInventoryReportLocal().doughQueue,
+        now: new Date(),
+      });
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function oldDoughCard() {
+    const copy = oldDoughCardCopy(appLang);
+    const pending = oldDoughPendingRows();
+    const dateStr = toDateStr(new Date());
+    const actions = oldDoughActionsForDate(productionLogs, dateStr, skuAliases);
+    const done = [];
+    Object.entries(actions.baked).forEach(([sku, batches]) => {
+      if (!(batches > 0.01)) return;
+      const pretzels = Math.round(batches * (getBatchSize(sku) || 0));
+      if (pretzels > 0) done.push({ sku, pretzels, kind: 'baked' });
+    });
+    Object.entries(actions.discarded).forEach(([sku, pieces]) => {
+      const pretzels = Math.round(Number(pieces) || 0);
+      if (pretzels > 0) done.push({ sku, pretzels, kind: 'discarded' });
+    });
+    if (!pending.length && !done.length) return '';
+    const pendingHtml = pending.map((row) => {
+      const line = oldDoughRowText({
+        sku: row.sku,
+        skuName: skuDisplayName(row.sku),
+        pretzels: row.pretzels,
+        trays: row.trays,
+        ageDays: row.ageDays,
+        fromCount: row.fromCount,
+        countDate: row.countDate,
+        lang: appLang,
+      });
+      return `<article class="old-dough-row">
+        <p class="old-dough-line">${esc(line)}</p>
+        <button type="button" class="primary-action" data-old-dough-bake data-sku="${esc(row.sku)}" data-pretzels="${esc(String(row.pretzels))}">${esc(copy.baked)}</button>
+        <button type="button" class="old-dough-discard" data-old-dough-discard data-sku="${esc(row.sku)}" data-pretzels="${esc(String(row.pretzels))}" data-trays="${esc(String(row.trays))}">${esc(copy.discarded)}</button>
+      </article>`;
+    }).join('');
+    const doneHtml = done.map((row) => {
+      const trays = trayCountFor(row.sku, row.pretzels);
+      const status = row.kind === 'baked' ? copy.baked : copy.discarded;
+      const line = `${skuDisplayName(row.sku)} · ${row.pretzels} pretzels · ${trays} ${appLang === 'en' ? (trays === 1 ? 'tray' : 'trays') : (trays === 1 ? 'charola' : 'charolas')} · ${status}`;
+      const undoAttr = row.kind === 'baked' ? 'data-old-dough-undo-bake' : 'data-old-dough-undo-discard';
+      return `<article class="old-dough-row">
+        <p class="old-dough-line">${esc(line)}</p>
+        <button type="button" class="undo-action" ${undoAttr} data-sku="${esc(row.sku)}">${esc(copy.undo)}</button>
+      </article>`;
+    }).join('');
+    return `<section class="old-dough-card">
+      <h2>${esc(copy.title)}</h2>
+      <p class="old-dough-sub">${esc(copy.subtitle)}</p>
+      ${pendingHtml}${doneHtml}
+    </section>`;
+  }
+
   function countValueText(value, sku) {
     if (value == null) return '—';
     return spellCount({
@@ -4688,8 +4783,8 @@
       : `<p class="staff-empty">${esc(tx('Sin pedidos hoy', 'No orders today'))}</p>`;
     return `<div class="staff-screen">
       ${banners}
+      ${oldDoughCard()}
       <h2 class="staff-h">${esc(tx('Hornear hoy', 'Bake today'))}</h2>
-      ${doughAgeLines()}
       ${bake}
       ${renderStaffExtraBlock('bfp', dateStr)}
       <h2 class="staff-h">${esc(tx('Pedidos de hoy', "Today's orders"))}</h2>
@@ -6904,6 +6999,16 @@
         row,
       ));
     });
+    (report.alerts.doughDiscards || []).forEach((row) => {
+      const name = skuDisplayName(row.sku);
+      const n = Math.round(Number(row.pieces) || 0);
+      const note = row.note ? ` · ${row.note}` : '';
+      const text = tx(
+        `Masa tirada: ${n} ${name}${note}`,
+        `Dough discarded: ${n} ${name}${note}`,
+      );
+      chunks.push(`<div class="alert-banner">${esc(text)}</div>`);
+    });
     const tabLines = Object.entries(report.alerts.openTabs || {}).map(([sku, n]) => openTabLine({
       skuName: skuDisplayName(sku), pretzels: n, lang: appLang,
     }));
@@ -6930,6 +7035,88 @@
       if (bits.length) chunks.push(`<div class="alert-banner">${esc(bits.join(' '))}</div>`);
     }
     return chunks.join('');
+  }
+
+  async function bakeOldDough(btn) {
+    const sku = btn.dataset.sku || '';
+    const pretzels = Number(btn.dataset.pretzels) || 0;
+    const bs = getBatchSize(sku);
+    const dateStr = toDateStr(new Date());
+    const row = oldDoughBakeLogRow({
+      date: dateStr,
+      sku,
+      pretzels,
+      batchSize: bs,
+      workers: getWorkers('bfp', dateStr),
+    });
+    if (!row) return;
+    btn.disabled = true;
+    try {
+      await appendLog(PRODUCTION_LOG, row);
+      await loadProduction();
+      schedule = buildOptimalSchedule();
+      render();
+    } catch (err) {
+      btn.disabled = false;
+      showStepperError();
+    }
+  }
+
+  async function discardOldDough(btn) {
+    const sku = btn.dataset.sku || '';
+    const pretzels = Number(btn.dataset.pretzels) || 0;
+    const trays = Number(btn.dataset.trays) || trayCountFor(sku, pretzels);
+    if (!sku || pretzels <= 0) return;
+    btn.disabled = true;
+    try {
+      await appendLog(PRODUCTION_LOG, doughDiscardLogRow({
+        date: toDateStr(new Date()),
+        sku,
+        pieces: pretzels,
+        trays,
+        note: tx('Ya no está / tirada', 'Gone / discarded'),
+      }));
+      await loadProduction();
+      schedule = buildOptimalSchedule();
+      render();
+    } catch (err) {
+      btn.disabled = false;
+      showStepperError();
+    }
+  }
+
+  async function undoOldDoughBake(sku) {
+    const dateStr = toDateStr(new Date());
+    const batches = oldDoughActionsForDate(productionLogs, dateStr, skuAliases).baked[sku] || 0;
+    if (!(batches > 0.01)) return;
+    const row = oldDoughBakeLogRow({
+      date: dateStr,
+      sku,
+      pretzels: -Math.round(batches * (getBatchSize(sku) || 0)),
+      batchSize: getBatchSize(sku),
+      workers: getWorkers('bfp', dateStr),
+    });
+    if (!row) return;
+    await appendLog(PRODUCTION_LOG, row);
+    await loadProduction();
+    schedule = buildOptimalSchedule();
+    render();
+  }
+
+  async function undoOldDoughDiscard(sku) {
+    const dateStr = toDateStr(new Date());
+    const pieces = Math.round(oldDoughActionsForDate(productionLogs, dateStr, skuAliases).discarded[sku] || 0);
+    if (!(pieces > 0)) return;
+    await appendLog(PRODUCTION_LOG, doughDiscardLogRow({
+      date: dateStr,
+      sku,
+      pieces: -pieces,
+      trays: -trayCountFor(sku, pieces),
+      note: tx('Deshacer', 'Undo'),
+    }));
+    await loadProduction();
+    schedule = buildOptimalSchedule();
+    render();
   }
 
   async function logMissedBake(btn) {
@@ -7029,6 +7216,22 @@
   function bindShipOutUi() {
     document.querySelectorAll('[data-log-missed-bake]').forEach((btn) => {
       btn.addEventListener('click', () => { logMissedBake(btn); });
+    });
+    document.querySelectorAll('[data-old-dough-bake]').forEach((btn) => {
+      btn.addEventListener('click', () => { bakeOldDough(btn); });
+    });
+    document.querySelectorAll('[data-old-dough-discard]').forEach((btn) => {
+      btn.addEventListener('click', () => { discardOldDough(btn); });
+    });
+    document.querySelectorAll('[data-old-dough-undo-bake]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        undoOldDoughBake(btn.dataset.sku).catch(() => showStepperError());
+      });
+    });
+    document.querySelectorAll('[data-old-dough-undo-discard]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        undoOldDoughDiscard(btn.dataset.sku).catch(() => showStepperError());
+      });
     });
     document.querySelectorAll('[data-missed-check]').forEach((btn) => {
       btn.addEventListener('click', () => { markMissedChecked(btn); });
