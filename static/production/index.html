@@ -1373,6 +1373,24 @@
     .task-hint { display: block; margin-top: 2px; font: 500 14px/1.3 'Manrope', sans-serif; color: #777; }
     .goal-num { font: 800 28px/1.15 'Manrope', sans-serif; color: var(--dark); margin-top: 4px; }
     .goal-sub { font: 600 16px/1.3 'Manrope', sans-serif; color: #333; margin-top: 2px; }
+    .pack-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      margin-top: 8px; font: 800 14px/1.3 'Manrope', sans-serif; color: var(--dark);
+    }
+    .pack-bar-label { font: 800 13px/1.2 'Manrope', sans-serif; letter-spacing: 0.4px; }
+    .pack-pill {
+      display: inline-flex; align-items: center; max-width: 100%;
+      border-radius: 999px; padding: 6px 10px;
+      font: 800 13px/1.25 'Manrope', sans-serif;
+    }
+    .pack-pill-bulk { background: #5a3a12; color: #ffe7b0; }
+    .pack-pill-cups { background: #16384a; color: #d4f1ff; }
+    .pack-sep { font-weight: 800; color: var(--gray-4); }
+    .pack-customer {
+      margin-top: 4px; font: 600 14px/1.35 'Manrope', sans-serif; color: #333;
+    }
+    .wcard .pack-bar { margin-top: 6px; }
+    .wcard .pack-customer { color: var(--gray-4); }
     .goal-bar { height: 12px; background: #eee; border-radius: 8px; margin: 8px 0 12px; overflow: hidden; }
     .goal-bar > span { display: block; height: 100%; background: var(--red); }
     .n-step { display: flex; align-items: center; gap: 8px; }
@@ -1645,7 +1663,11 @@
     CLOSED_DAY_PRODUCTION,
     closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
     isChristkindlCustomer, relocateClosedMakeDay,
-  } from '../../scripts/inventory.js?v=2026-12-22-old-dough';
+  } from '../../scripts/inventory.js?v=2026-12-22-cheese-pack';
+  import {
+    cheeseDipLabel, cheesePackPills, cheesePackTotals, formatCheeseCustomerPackLine,
+    formatCheeseOrderLine, formatCheesePackWeekSuffix, mergeCheeseCovers,
+  } from '../../scripts/cheese-pack.js?v=2026-12-22-cheese-pack';
   import {
     doughDiscardLogRow,
     oldDoughActionsForDate,
@@ -4191,6 +4213,7 @@
       <p class="sku-name">${esc(opts.name)}</p>
       <p class="goal-num">${esc(goal)}</p>
       <p class="goal-sub">${esc(status)}</p>
+      ${opts.extraHtml || ''}
       <div class="goal-bar" aria-hidden="true"><span style="width:${pct}%"></span></div>
       <div class="n-step">
         <button type="button" data-batch-n="-1" aria-label="${esc(tx('Menos', 'Less'))}">−</button>
@@ -4226,25 +4249,53 @@
     });
   }
 
+  function renderCheesePackBar(covers) {
+    const pills = cheesePackPills(cheesePackTotals(covers), appLang);
+    if (!pills.summary) return '';
+    const bulk = pills.bulk
+      ? `<span class="pack-pill pack-pill-bulk">${esc(pills.bulk)}</span>`
+      : '';
+    const cups = pills.cups
+      ? `<span class="pack-pill pack-pill-cups">${esc(pills.cups)}</span>`
+      : '';
+    const sep = pills.bulk && pills.cups ? '<span class="pack-sep">·</span>' : '';
+    return `<div class="pack-bar" aria-label="${esc(pills.summary)}">
+      <span class="pack-bar-label">${esc(pills.prefix)}</span>
+      ${bulk}${sep}${cups}
+    </div>`;
+  }
+
+  function renderCheesePackCustomers(covers) {
+    if (!covers || !covers.length) return '';
+    return covers.map((c) => `<p class="pack-customer">${esc(formatCheeseCustomerPackLine(c, appLang))}</p>`).join('');
+  }
+
   function cheeseGoal(dateStr) {
     const report = getInventoryReportLocal();
     const planned = planDipSchedule(CHEESE_KEY, dateStr, report);
     if (!planned) return null;
-    const dayCount = planned.planSched.batches.filter((b) => b.date === dateStr).length;
+    const dayBatches = planned.planSched.batches.filter((b) => b.date === dateStr);
+    const dayCount = dayBatches.length;
     const made = Math.max(0, Math.round(planned.todayMadeBatches));
     const total = dayCount > 0 ? dayCount : made;
     if (total <= 0 && made <= 0) return null;
-    return { made, total: Math.max(total, made) };
+    return {
+      made,
+      total: Math.max(total, made),
+      covers: mergeCheeseCovers(dayBatches),
+    };
   }
 
   function renderCheeseStaffRow(dateStr) {
     const goal = cheeseGoal(dateStr);
     if (!goal) return '';
+    const packHtml = `${renderCheesePackBar(goal.covers)}${renderCheesePackCustomers(goal.covers)}`;
     return renderBatchGoal({
       sku: CHEESE_KEY,
       name: tx('Salsa de queso', 'Cheese dip'),
       made: goal.made,
       total: goal.total,
+      extraHtml: packHtml,
       register: `data-register-dip data-sku="${esc(CHEESE_KEY)}"`,
       undo: `data-dip-step data-sku="${esc(CHEESE_KEY)}" data-size="single" data-delta="-1"`,
     });
@@ -5194,7 +5245,7 @@
     const realToday = toDateStr(new Date());
     const tomorrow = toDateStr(addDays(parseDate(realToday), 1));
     return covers.map((c) => {
-      const label = `${esc(c.customer)} (${c.qty}p ${appLang === 'es' ? 'para' : 'for'} ${esc(c.deliveryDate)})`;
+      const label = esc(formatCheeseOrderLine(c, appLang));
       const deferred = dipDeferTo(deferrals, dipSku, { date: c.deliveryDate, deliveryId: c.deliveryId });
       // Only from today's card, and never onto the ship date. Wednesday's
       // cheese (made Monday) can move to Tuesday; Tuesday's deliveries cannot.
@@ -5303,6 +5354,8 @@
     let onTime = 0;
     let overdue = 0;
     let madeOnly = 0;
+    let cheeseOnTimePack = { cups: 0, bulkBags: 0 };
+    let cheeseOverduePack = { cups: 0, bulkBags: 0 };
     Object.keys(DIP_CONFIG).forEach((dipSku) => {
       const planned = planDipSchedule(dipSku, dateStr, report);
       if (!planned) return;
@@ -5310,11 +5363,23 @@
       if (dayBatches.length) {
         if (dayBatches.some((b) => b.overdue)) overdue += dayBatches.length;
         else onTime += dayBatches.length;
+        if (dipSku === CHEESE_KEY) {
+          const pack = cheesePackTotals(mergeCheeseCovers(dayBatches));
+          if (dayBatches.some((b) => b.overdue)) cheeseOverduePack = pack;
+          else cheeseOnTimePack = pack;
+        }
       } else if (planned.todayMadeUnits > 0.01) {
         madeOnly += Math.max(1, planned.todayMadeBatches);
       }
     });
-    return { onTime, overdue, madeOnly };
+    return { onTime, overdue, madeOnly, cheeseOnTimePack, cheeseOverduePack };
+  }
+
+  function addCheesePack(a, b) {
+    return {
+      cups: (Number(a && a.cups) || 0) + (Number(b && b.cups) || 0),
+      bulkBags: (Number(a && a.bulkBags) || 0) + (Number(b && b.bulkBags) || 0),
+    };
   }
 
   // Week-list counts. Each day starts as that day's own dip card, so Shape
@@ -5343,17 +5408,24 @@
       const t = tallies[ds];
       let batches = t.onTime + t.madeOnly;
       let overdue = false;
+      let pack = t.cheeseOnTimePack || { cups: 0, bulkBags: 0 };
       const keepOverdueHere = stillOpen || ds !== anchorDate;
       if (keepOverdueHere) {
         batches += t.overdue;
         overdue = t.overdue > 0;
+        pack = addCheesePack(pack, t.cheeseOverduePack);
       }
       if (moved > 0 && ds === landing) {
         const extra = Math.max(0, moved - t.overdue);
         batches += extra;
         overdue = true;
+        pack = addCheesePack(pack, tallies[anchorDate] && tallies[anchorDate].cheeseOverduePack);
       }
-      if (batches > 0) byDate[ds] = { batches, overdue, made: madeOn(ds) };
+      if (batches > 0) {
+        byDate[ds] = {
+          batches, overdue, made: madeOn(ds), cups: pack.cups, bulkBags: pack.bulkBags,
+        };
+      }
     });
     return byDate;
   }
@@ -5389,16 +5461,7 @@
       && !(todayMadeUnits > 0.01)) return '';
 
     const dayBatches = planSched.batches.filter(b => b.date === dateStr);
-    const coverSeen = new Set();
-    const mergedCovers = [];
-    dayBatches.forEach((b) => {
-      (b.covers || []).forEach((c) => {
-        const k = `${c.deliveryId || ''}|${c.customer}|${c.qty}|${c.deliveryDate}`;
-        if (coverSeen.has(k)) return;
-        coverSeen.add(k);
-        mergedCovers.push(c);
-      });
-    });
+    const mergedCovers = mergeCheeseCovers(dayBatches);
     // One card per day. A 332-serving order is 3 batches of 150, and any
     // other order whose make-day is today is on the same card.
     // If nothing was planned but some was made today (an extra batch), keep
@@ -5423,11 +5486,17 @@
       const targetUnits = todayBatch.units;
       const isDone = todayMadeUnits >= targetUnits - 0.01;
       const coversList = todayBatch.covers.length > 0
-        ? todayBatch.covers.map(c => `${esc(c.customer)} (${c.qty}p ${appLang === 'es' ? 'para' : 'for'} ${esc(c.deliveryDate)})`).join(', ')
+        ? todayBatch.covers.map((c) => esc(
+          dipSku === CHEESE_KEY
+            ? formatCheeseOrderLine(c, appLang)
+            : `${c.customer} (${c.qty}p ${appLang === 'es' ? 'para' : 'for'} ${c.deliveryDate})`,
+        )).join(', ')
         : (todayBatch.madeOnly
           ? (appLang === 'es' ? 'Tanda extra hecha hoy' : 'Extra batch made today')
           : (appLang === 'es' ? 'sólo FOH (mostrador)' : 'FOH walk-in only'));
       const cheeseOrders = dipSku === CHEESE_KEY ? renderCheeseOrderRows(dipSku, dateStr, todayBatch.covers) : '';
+      const cheesePackBar = dipSku === CHEESE_KEY ? renderCheesePackBar(todayBatch.covers) : '';
+      const dipLabel = dipSku === CHEESE_KEY ? cheeseDipLabel(appLang) : cfg.label;
       const overdueTag = todayBatch.overdue
         ? `<span class="wcard-pill overdue">🚨 ${appLang === 'es' ? 'Atrasado' : 'Overdue'}</span>`
         : '';
@@ -5446,9 +5515,10 @@
             <div>
               <div class="wcard-name">${cfg.emoji} ${todayBatch.count === 1
                 ? (appLang === 'es' ? 'Hacer 1 tanda de' : 'Make 1 batch')
-                : (appLang === 'es' ? `Hacer ${todayBatch.count} tandas de` : `Make ${todayBatch.count} batches`)} ${esc(cfg.label)}</div>
+                : (appLang === 'es' ? `Hacer ${todayBatch.count} tandas de` : `Make ${todayBatch.count} batches`)} ${esc(dipLabel)}</div>
+              ${cheesePackBar}
               ${cheeseOrders ? '' : `<div style="font:500 12px 'Manrope',sans-serif;color:var(--gray-3);margin-top:2px">
-                ${esc(coversList)}
+                ${coversList}
               </div>`}
             </div>
             <div style="display:flex;gap:6px;align-items:center">${sizeChip}${statusPill}</div>
@@ -5527,11 +5597,7 @@
       g.units += Number(b.units) || 0;
       g.overdue = g.overdue || b.overdue;
       if (b.size === 'double') g.size = 'double';
-      (b.covers || []).forEach((c) => {
-        const k = `${c.deliveryId || ''}|${c.customer}|${c.qty}|${c.deliveryDate}`;
-        if (g.covers.some((x) => `${x.deliveryId || ''}|${x.customer}|${x.qty}|${x.deliveryDate}` === k)) return;
-        g.covers.push(c);
-      });
+      g.covers = mergeCheeseCovers([{ covers: g.covers }, { covers: b.covers || [] }]);
       upcomingByDate.set(b.date, g);
     });
     const upcoming = [...upcomingByDate.values()].slice(0, 8);
@@ -5547,7 +5613,7 @@
             ? ` · ${b.count} × ${Math.round(b.units / b.count)}`
             : (b.size === 'double' ? ` · double (${b.units})` : ` · ${b.units}`);
           const who = dipSku === CHEESE_KEY
-            ? renderCheeseOrderRows(dipSku, b.date, b.covers || [])
+            ? `${renderCheesePackBar(b.covers || [])}${renderCheeseOrderRows(dipSku, b.date, b.covers || [])}`
             : '';
           return `<div style="padding:6px 12px;border-bottom:1px solid #eee;font:500 12px 'Manrope',sans-serif">
             <div><strong>${esc(dateLabel)}</strong>${overdue}${sizeStr}</div>
@@ -6653,12 +6719,15 @@
         else status = 'partial';
       }
       const label = t('dips_tab');
+      const packSuffix = formatCheesePackWeekSuffix({
+        cups: info.cups, bulkBags: info.bulkBags,
+      }, appLang);
       if (total > 0 && status !== 'done' && info.overdue) {
         const word = appLang === 'es' ? 'atrasado' : 'overdue';
-        return `🚨 ${label}: ${fmtBatches(total)} (${word})`;
+        return `🚨 ${label}: ${fmtBatches(total)}${packSuffix} (${word})`;
       }
       const icon = statusIcon(status);
-      return total > 0 ? `${icon} ${label}: ${fmtBatches(total)}` : `${icon} ${label}`;
+      return total > 0 ? `${icon} ${label}: ${fmtBatches(total)}${packSuffix}` : `${icon} ${label}`;
     };
     let html = '';
 

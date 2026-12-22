@@ -2293,6 +2293,7 @@ function addDaysISO(s, n) {
  * @returns {{
  *   dipSku: string,
  *   batches: Array<{date, dayIndex, covers, foh, overdue, fillsDay, size: 'single'|'double', units: number}>,
+ *     Cheese covers also carry cups (3oz) and bulkBags (25-srv) beside qty.
  *   demandByDate: Array<{date, delivery, foh, total, covers}>,
  *   startInventory: number,
  *   fohDailyAvg: number,
@@ -2368,6 +2369,10 @@ export function scheduleDip({
     let lineItems = [];
     try { lineItems = JSON.parse(d.lineItems || '[]'); } catch {}
     let qtyForDip = 0;
+    // Pack split is display-only. qty stays servings so leftover on-hand
+    // cups and batch rounding keep the same math as before.
+    let cupsForDip = 0;
+    let bulkBagsForDip = 0;
     lineItems.forEach(({ sku, quantity }) => {
       let key = (sku || '').trim();
       if (isBufferName(key)) return;
@@ -2375,14 +2380,19 @@ export function scheduleDip({
       if (!key || isDiscontinuedDipSku(key)) return;
       const bulkServings = bulkCheeseDipServings(key, quantity);
       if (bulkServings > 0) {
-        if (dipSku === CHEESE_SKU_KEY) qtyForDip += bulkServings;
+        if (dipSku === CHEESE_SKU_KEY) {
+          qtyForDip += bulkServings;
+          bulkBagsForDip += Number(quantity) || 0;
+        }
         return;
       }
       if (key !== dipSku) {
         noteUnmappedDipSku(key);
         return;
       }
-      qtyForDip += Number(quantity) || 0;
+      const units = Number(quantity) || 0;
+      qtyForDip += units;
+      if (dipSku === CHEESE_SKU_KEY) cupsForDip += units;
     });
     if (qtyForDip <= 0) return;
     const dayIdx = indexOf(d.date);
@@ -2390,6 +2400,8 @@ export function scheduleDip({
     const cover = {
       customer: d.customer || d.location || '?',
       qty: qtyForDip,
+      cups: cupsForDip,
+      bulkBags: bulkBagsForDip,
       deliveryDate: d.date,
       deliveryId: d.deliveryId || '',
     };
