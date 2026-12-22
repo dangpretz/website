@@ -364,7 +364,7 @@ describe('planner pages surface the flag', () => {
   const planner = readFileSync(new URL('../static/delivery-planner/index.html', import.meta.url), 'utf8');
 
   it('the production scheduler skips closed days and does not invent a new ship date', () => {
-    assert.match(production, /inventory\.js\?v=2026-12-22-old-dough/);
+    assert.match(production, /inventory\.js\?v=2026-12-22-cheese-pack/);
     assert.match(production, /shapeWindowForDelivery\(delivDate, todayStr\)/);
     assert.match(production, /closedDayPlanForOrder\(delivery\)/);
     assert.match(production, /if \(!plan\.schedule\) return/);

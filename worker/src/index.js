@@ -23,6 +23,7 @@ import {
   DIP_CONFIG,
   isDiscontinuedDipSku,
 } from '../../scripts/inventory.js';
+import { formatCheeseOrderLine } from '../../scripts/cheese-pack.js';
 
 const SQUARE_BASE = 'https://connect.squareup.com/v2';
 
@@ -1616,7 +1617,7 @@ function buildCheeseEvent({ batch, dtstamp }) {
     icsFold(`SUMMARY:${icsEscape(`🧀 Make 1 batch cheese dip${batch.overdue ? ' (overdue!)' : ''}`)}`),
   ];
   const coversList = batch.covers
-    .map((c) => `${c.customer} (${c.qty} for ${c.deliveryDate})`)
+    .map((c) => formatCheeseOrderLine(c, 'en'))
     .join('; ');
   const fohLine = batch.foh > 0 ? ` FOH walk-in covered: ~${Math.round(batch.foh * (CHEESE_MAX_LEAD - 1))} dips.` : '';
   const desc = `Covers: ${coversList || 'FOH walk-in only'}.${fohLine} ~${CHEESE_BATCH_SIZE} dips/batch. Use within ${CHEESE_MAX_LEAD} days.`;
@@ -2032,7 +2033,7 @@ async function collectFohCalEventList(env) {
     const uid = `cheese-batch-${batch.date}@dangpretz`;
     const summary = `🧀 Make 1 batch cheese dip${batch.overdue ? ' (overdue!)' : ''}`;
     const coversList = batch.covers
-      .map((c) => `${c.customer} (${c.qty} for ${c.deliveryDate})`)
+      .map((c) => formatCheeseOrderLine(c, 'en'))
       .join('; ');
     const fohLine = batch.foh > 0
       ? ` FOH walk-in covered: ~${Math.round(batch.foh * (CHEESE_MAX_LEAD - 1))} dips.`
