@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildMatchIndex, matchAccount, skipDomainMatch } from '../src/match.js';
 import { processMessage } from '../src/process.js';
-import { replayCrm } from '../src/crm-state.js';
+import { applyProposed, replayCrm } from '../src/crm-state.js';
 import { gmailRaw, sampleState, testConfig } from './helpers.js';
 
 describe('matching', () => {
@@ -264,5 +264,253 @@ describe('matching', () => {
       config,
     });
     assert.equal(applicant.skipped, 'applicant');
+  });
+
+  it('keeps later thread and References messages on the account already logged', () => {
+    const rooms = replayCrm([
+      {
+        action: 'create_account', id: 'acct-state', name: 'The State Room', status: 'prospect', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-common', name: 'Commonwealth Room', status: 'prospect', repId: '4569',
+      },
+      {
+        action: 'create_contact', id: 'c-state', accountId: 'acct-state', name: 'Michele Manning', email: 'michele@stateroom.example',
+      },
+      {
+        action: 'create_contact', id: 'c-common', accountId: 'acct-common', name: 'Michele Manning', email: 'michele@stateroom.example',
+      },
+    ]);
+    const first = processMessage({
+      raw: gmailRaw({
+        id: 'm-first',
+        threadId: 't-sticky',
+        from: 'Michele Manning <michele@stateroom.example>',
+        subject: 'Commonwealth Room samples',
+        snippet: 'Please send samples for the Commonwealth Room.',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: rooms,
+      config,
+    });
+    assert.equal(first.actions.find((a) => a.action === 'log_comm').accountId, 'acct-common');
+    applyProposed(rooms, first.actions);
+
+    const later = processMessage({
+      raw: gmailRaw({
+        id: 'm-later',
+        threadId: 't-sticky',
+        from: 'Michele Manning <michele@stateroom.example>',
+        subject: 'Re: Commonwealth Room samples',
+        snippet: 'Can you send pricing too?',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: rooms,
+      config,
+    });
+    assert.equal(later.skipped, null);
+    assert.deepEqual(
+      later.actions.filter((a) => a.action === 'log_comm').map((a) => a.accountId),
+      ['acct-common'],
+    );
+
+    const referenced = processMessage({
+      raw: gmailRaw({
+        id: 'm-ref',
+        threadId: 't-other',
+        from: 'Michele Manning <michele@stateroom.example>',
+        subject: 'Pretzel pricing',
+        snippet: 'Following up on pricing.',
+        extraHeaders: [{ name: 'References', value: '<m-first@mail.example>' }],
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: rooms,
+      config,
+    });
+    assert.equal(referenced.skipped, null);
+    assert.equal(referenced.actions.find((a) => a.action === 'log_comm').accountId, 'acct-common');
+  });
+
+  it('does not fan out an address on more than two accounts or on duplicate accounts', () => {
+    const many = replayCrm([
+      {
+        action: 'create_account', id: 'a1', name: 'North Hall', status: 'prospect', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'a2', name: 'South Hall', status: 'prospect', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'a3', name: 'West Hall', status: 'prospect', repId: '4569',
+      },
+      {
+        action: 'create_contact', id: 'c1', accountId: 'a1', name: 'Sam', email: 'sam@halls.example',
+      },
+      {
+        action: 'create_contact', id: 'c2', accountId: 'a2', name: 'Sam', email: 'sam@halls.example',
+      },
+      {
+        action: 'create_contact', id: 'c3', accountId: 'a3', name: 'Sam', email: 'sam@halls.example',
+      },
+    ]);
+    const skipped = processMessage({
+      raw: gmailRaw({
+        from: 'Sam <sam@halls.example>',
+        subject: 'Pretzel pricing',
+        snippet: 'Can you send pricing?',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: many,
+      config,
+    });
+    assert.equal(skipped.skipped, 'ambiguous-account');
+
+    const named = processMessage({
+      raw: gmailRaw({
+        id: 'm-named',
+        from: 'Sam <sam@halls.example>',
+        subject: 'West Hall pricing',
+        snippet: 'Can you send pricing for West Hall?',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: many,
+      config,
+    });
+    assert.equal(named.skipped, null);
+    assert.equal(named.actions.find((a) => a.action === 'log_comm').accountId, 'a3');
+
+    const dups = replayCrm([
+      {
+        action: 'create_account', id: 'h1', name: 'Huntsman Center', status: 'prospect', notes: 'possible duplicate', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'h2', name: 'Huntsman Center', status: 'prospect', repId: '4569',
+      },
+      {
+        action: 'create_contact', id: 'hc1', accountId: 'h1', name: 'Pat', email: 'pat@huntsman.example',
+      },
+      {
+        action: 'create_contact', id: 'hc2', accountId: 'h2', name: 'Pat', email: 'pat@huntsman.example',
+      },
+    ]);
+    const dupSkip = processMessage({
+      raw: gmailRaw({
+        from: 'Pat <pat@huntsman.example>',
+        subject: 'Pretzel pricing',
+        snippet: 'Can you send pricing?',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: dups,
+      config,
+    });
+    assert.equal(dupSkip.skipped, 'ambiguous-account');
+  });
+
+  it('does not log billing mail, and still logs a sales reply that mentions an invoice', () => {
+    const customers = replayCrm([
+      {
+        action: 'create_account', id: 'acct-roha', name: 'RoHa Brewing', status: 'active', contactEmail: 'hello@roha.example', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-hop', name: 'Hopkins Brewing', status: 'active', contactEmail: 'cole@hopkinsbrewing.com', repId: '4569',
+      },
+    ]);
+    const invoice = processMessage({
+      raw: gmailRaw({
+        from: 'QuickBooks <invoice@quickbooks.com>',
+        subject: 'Invoice 1842 from Dangerous Pretzel',
+        snippet: 'Your invoice is ready.',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: customers,
+      config,
+    });
+    assert.equal(invoice.skipped, 'billing');
+    assert.equal(invoice.actions.length, 0);
+
+    const square = processMessage({
+      raw: gmailRaw({
+        id: 'm-square',
+        from: 'Square <receipts@squareup.com>',
+        subject: 'Payment receipt',
+        snippet: 'Thank you for your payment.',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: customers,
+      config,
+    });
+    assert.equal(square.skipped, 'billing');
+
+    const paid = processMessage({
+      raw: gmailRaw({
+        id: 'm-paid',
+        from: 'RoHa <hello@roha.example>',
+        subject: 'Re: last week',
+        snippet: 'Payment received, thank you.',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: customers,
+      config,
+    });
+    assert.equal(paid.skipped, 'billing');
+
+    const roha = processMessage({
+      raw: gmailRaw({
+        id: 'm-roha',
+        from: 'RoHa <hello@roha.example>',
+        subject: 'Saturday pretzel order',
+        snippet: 'The invoice looked fine. Can we add two cases of pretzels?',
+        body: 'The invoice looked fine. Can we add two cases of pretzels for Saturday?',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: customers,
+      config,
+    });
+    assert.equal(roha.skipped, null);
+    assert.equal(roha.actions.find((a) => a.action === 'log_comm').accountId, 'acct-roha');
+
+    const hopkins = processMessage({
+      raw: gmailRaw({
+        id: 'm-hop',
+        from: 'Cole <cole@hopkinsbrewing.com>',
+        subject: 'Samples this week',
+        snippet: 'Please send samples. The last invoice was fine.',
+        body: 'Please send samples. The last invoice was fine.',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: customers,
+      config,
+    });
+    assert.equal(hopkins.skipped, null);
+    assert.equal(hopkins.actions.find((a) => a.action === 'log_comm').accountId, 'acct-hop');
+  });
+
+  it('logs an out-of-office reply on one account only', () => {
+    const rooms = replayCrm([
+      {
+        action: 'create_account', id: 'acct-state', name: 'The State Room', status: 'prospect', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-common', name: 'Commonwealth Room', status: 'prospect', repId: '4569',
+      },
+      {
+        action: 'create_contact', id: 'c-state', accountId: 'acct-state', name: 'Michele Manning', email: 'michele@stateroom.example',
+      },
+      {
+        action: 'create_contact', id: 'c-common', accountId: 'acct-common', name: 'Michele Manning', email: 'michele@stateroom.example',
+      },
+    ]);
+    const ooo = processMessage({
+      raw: gmailRaw({
+        from: 'Michele Manning <michele@stateroom.example>',
+        subject: 'Out of office',
+        snippet: 'I am away until January 5',
+        extraHeaders: [{ name: 'Auto-Submitted', value: 'auto-replied' }],
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: rooms,
+      config,
+    });
+    assert.equal(ooo.skipped, null);
+    assert.equal(ooo.actions.filter((a) => a.action === 'log_comm').length, 1);
   });
 });

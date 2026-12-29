@@ -2,7 +2,7 @@ import { SAMPLE_KEYWORDS } from './config.js';
 import {
   addBusinessDays, businessDaysBetween, denverCalendarDate, nextBusinessDay,
 } from './dates.js';
-import { HOLD_AUTO_TASK_INTENTS } from './intent.js';
+import { HOLD_AUTO_TASK_INTENTS, looksLikeOutOfOffice } from './intent.js';
 import { genId } from './parse.js';
 
 export const TASK_FOLLOW_UP = 'Follow up';
@@ -162,7 +162,11 @@ export function isBillingSubject(subject) {
 }
 
 export function isAutoReplyComm(comm) {
-  return AUTO_REPLY_SUBJECT_RE.test(String((comm && (comm.subject || comm.summary)) || ''));
+  if (!comm) return false;
+  if (String(comm.intent || '') === 'ooo') return true;
+  const subject = String(comm.subject || comm.summary || '');
+  if (AUTO_REPLY_SUBJECT_RE.test(subject)) return true;
+  return looksLikeOutOfOffice(subject, comm.snippet || '', '');
 }
 
 export function nudgeActions({ state, config, now = new Date() }) {

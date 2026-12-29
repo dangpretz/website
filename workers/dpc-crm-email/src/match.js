@@ -220,9 +220,63 @@ export function domainUsedByAnyAccount(email, index) {
 }
 
 export function threadAccountId(state, threadId) {
-  if (!threadId) return null;
-  const hit = (state.comms || []).find((c) => (
-    c.gmailThreadId && c.gmailThreadId === threadId && state.accounts.has(c.accountId)
-  ));
-  return hit ? hit.accountId : null;
+  const ids = threadAccountIds(state, threadId);
+  return ids[0] || null;
+}
+
+export function threadAccountIds(state, threadId) {
+  if (!threadId) return [];
+  const ids = [];
+  (state.comms || []).forEach((c) => {
+    if (c.gmailThreadId && c.gmailThreadId === threadId && state.accounts.has(c.accountId)) {
+      if (!ids.includes(c.accountId)) ids.push(c.accountId);
+    }
+  });
+  return ids;
+}
+
+function rfcIdsFromHeader(value) {
+  return String(value || '')
+    .toLowerCase()
+    .match(/<[^>]+>/g) || [];
+}
+
+// Prior logs whose RFC Message-ID appears in this message's In-Reply-To
+// or References chain.
+export function referenceAccountIds(state, headers) {
+  const refs = [
+    ...rfcIdsFromHeader(headers && headers['in-reply-to']),
+    ...rfcIdsFromHeader(headers && headers.references),
+  ];
+  if (!refs.length) return [];
+  const want = new Set(refs);
+  const ids = [];
+  (state.comms || []).forEach((c) => {
+    const id = String(c.rfcMessageId || '').toLowerCase();
+    if (id && want.has(id) && state.accounts.has(c.accountId) && !ids.includes(c.accountId)) {
+      ids.push(c.accountId);
+    }
+  });
+  return ids;
+}
+
+function normalizedAccountName(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+export function accountsLookDuplicate(a, b) {
+  if (!a || !b) return false;
+  const flagged = `${a.notes || ''} ${b.notes || ''} ${a.status || ''} ${b.status || ''}`.toLowerCase();
+  if (/\b(possible duplicate|duplicate of|dup of)\b/.test(flagged)) return true;
+  if (a.possibleDuplicate === 'true' || b.possibleDuplicate === 'true') return true;
+  const na = normalizedAccountName(a.name);
+  const nb = normalizedAccountName(b.name);
+  if (!na || !nb) return false;
+  return na === nb || na.includes(nb) || nb.includes(na);
+}
+
+export function sharedAddressMayFanOut(state, accountIds) {
+  const ids = [...new Set(accountIds || [])].filter((id) => state.accounts.has(id));
+  if (ids.length !== 2) return false;
+  return !accountsLookDuplicate(state.accounts.get(ids[0]), state.accounts.get(ids[1]));
 }

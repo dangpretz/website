@@ -51,6 +51,28 @@ export function isAutomatedParty(party) {
 
 const BULK_CATEGORIES = ['CATEGORY_UPDATES', 'CATEGORY_PROMOTIONS', 'CATEGORY_FORUMS', 'CATEGORY_SOCIAL'];
 
+const BILLING_SUBJECT = /\b(invoice|invoices|payment receipt|payment notice|payment confirmation|payment received|credit[\s-]?card|statement|receipt|paid in full|amount due)\b/i;
+const PAYMENT_ONLY = /\b(payment (received|confirmed|confirmation|sent|posted)|thank you for (your )?payment|invoice (paid|attached)|paid in full|your payment)\b/i;
+const SALES_PASSING = /\b(pretzels?|samples?|pricing|price list|wholesale|concessions?)\b/i;
+const BILLING_SENDER = /(^|\.)(quickbooks\.com|intuit\.com|squareup\.com|square\.com)$/i;
+
+export function isBillingMail(message) {
+  const from = normalizeEmail(message && message.from && message.from.email);
+  const domain = from.split('@')[1] || '';
+  const subject = String((message && message.subject) || '');
+  const snippet = String((message && message.snippet) || '');
+  const body = String((message && message.bodyText) || '');
+  if (BILLING_SENDER.test(domain) && /\b(invoice|payment|receipt|statement)\b/i.test(`${subject} ${snippet}`)) {
+    return true;
+  }
+  if (BILLING_SUBJECT.test(subject)) return true;
+  const blob = `${subject} ${snippet} ${body}`;
+  // A short payment confirmation is billing. A sales reply that only
+  // mentions an invoice in passing still logs.
+  if (PAYMENT_ONLY.test(blob) && !SALES_PASSING.test(blob)) return true;
+  return false;
+}
+
 export function skipReason(message, config, matchedAccount, context = {}) {
   const labels = message.labelIds || [];
   if (labels.includes('DRAFT') || labels.includes('SPAM') || labels.includes('TRASH') || labels.includes('CHAT')) {

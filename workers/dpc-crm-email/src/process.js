@@ -7,7 +7,9 @@ import {
   subjectMentionsKnownAccount,
   domainUsedByAnyAccount,
   outsideParties,
-  threadAccountId,
+  referenceAccountIds,
+  sharedAddressMayFanOut,
+  threadAccountIds,
 } from './match.js';
 import {
   extractPlainText,
@@ -20,8 +22,8 @@ import {
   parseForwardedOriginal,
   snippet200,
 } from './parse.js';
-import { classifyReplyIntent, intentLogFields } from './intent.js';
-import { isVendorParty, skipReason } from './skip.js';
+import { classifyReplyIntent, intentLogFields, looksLikeOutOfOffice } from './intent.js';
+import { isBillingMail, isVendorParty, skipReason } from './skip.js';
 import { tasksForInboundProspectReply, isBillingSubject, isAutoReplyComm } from './tasks.js';
 
 const SALES_WORDS = /\b(pretzels?|samples?|sampling|wholesale|concessions?|menu|distributor|sysco|us foods|pricing|price list)\b/i;
@@ -91,6 +93,7 @@ export function gmailMessageToRecord(raw, mailbox) {
     gmailMessageId: raw.id,
     gmailThreadId: raw.threadId,
     rfcMessageId: headers['message-id'] || '',
+    rfcReferences: `${headers['in-reply-to'] || ''} ${headers.references || ''}`.trim(),
     labelIds: raw.labelIds || [],
     snippet: snippet200(raw.snippet || ''),
     subject: headers.subject || '',
@@ -152,27 +155,38 @@ export function processMessage({
   let match = null;
   let party = parties[0] || null;
   let ambiguous = null;
-  for (const candidate of parties) {
-    const hit = matchAccount(candidate.email, index, config);
-    if (hit && hit.via === 'ambiguous-email') {
-      ambiguous = ambiguous || hit;
-      party = candidate;
-      continue;
-    }
-    if (hit) {
-      match = hit;
-      party = candidate;
-      break;
+  let alsoAccountIds = [];
+
+  // A thread or RFC References chain that is already logged stays on those
+  // accounts. Fresh matching runs only when the thread has no prior log.
+  const stickyIds = [
+    ...threadAccountIds(state, message.gmailThreadId),
+    ...referenceAccountIds(state, message.headers),
+  ].filter((id, i, all) => all.indexOf(id) === i);
+  if (stickyIds.length === 1) {
+    match = { accountId: stickyIds[0], via: 'thread' };
+  } else if (stickyIds.length > 1) {
+    alsoAccountIds = stickyIds;
+    match = { accountId: stickyIds[0], via: 'thread' };
+  }
+
+  if (!match) {
+    for (const candidate of parties) {
+      const hit = matchAccount(candidate.email, index, config);
+      if (hit && hit.via === 'ambiguous-email') {
+        ambiguous = ambiguous || hit;
+        party = candidate;
+        continue;
+      }
+      if (hit) {
+        match = hit;
+        party = candidate;
+        break;
+      }
     }
   }
   if (!party) party = parties[0] || message.from;
 
-  // Same Gmail thread already logged to an account: stay on that account.
-  if (!match) {
-    const threadHit = threadAccountId(state, message.gmailThreadId);
-    if (threadHit) match = { accountId: threadHit, via: 'thread' };
-  }
-  let alsoAccountIds = [];
   if (!match && ambiguous) {
     const blob = `${message.subject || ''} ${message.snippet || ''} ${message.bodyText || ''}`.toLowerCase();
     const words = new Set(blob.split(/[^a-z0-9']+/).filter((w) => w.length >= 4));
@@ -184,7 +198,13 @@ export function processMessage({
       return tokens.some((t) => words.has(t));
     });
     if (named.length === 1) match = { accountId: named[0], via: 'email+venue' };
-    else alsoAccountIds = ambiguous.candidates.filter((id) => state.accounts.has(id));
+    else if (sharedAddressMayFanOut(state, ambiguous.candidates)) {
+      alsoAccountIds = ambiguous.candidates.filter((id) => state.accounts.has(id));
+    } else {
+      return {
+        skipped: 'ambiguous-account', keys, actions: [], message,
+      };
+    }
   }
 
   const matchedAccount = match ? state.accounts.get(match.accountId) : null;
@@ -192,6 +212,11 @@ export function processMessage({
     ...message,
     from: party || message.from,
   };
+  if (isBillingMail(message)) {
+    return {
+      skipped: 'billing', keys, actions: [], message,
+    };
+  }
   const reason = skipReason(probe, config, matchedAccount, { party });
   if (reason) {
     return {
@@ -298,6 +323,7 @@ export function processMessage({
     gmailMessageId: message.gmailMessageId,
     rfcMessageId: String(message.rfcMessageId || '').toLowerCase(),
     gmailThreadId: message.gmailThreadId,
+    rfcReferences: message.rfcReferences || '',
     mailbox,
     auto: 'true',
     repId: config.repId,
@@ -313,13 +339,18 @@ export function processMessage({
     Object.assign(comm, intentLogFields(classified));
   }
   actions.push(comm);
-  alsoAccountIds.filter((id) => id !== accountId).forEach((id) => {
-    actions.push({
-      ...comm,
-      id: genId(),
-      accountId: id,
+  const ooo = looksLikeOutOfOffice(message.subject, message.snippet, message.bodyText)
+    || comm.intent === 'ooo';
+  // Out-of-office replies stay on one account.
+  if (!ooo) {
+    alsoAccountIds.filter((id) => id !== accountId).forEach((id) => {
+      actions.push({
+        ...comm,
+        id: genId(),
+        accountId: id,
+      });
     });
-  });
+  }
 
   const nextState = applyProposed({
     accounts: new Map(state.accounts),
@@ -328,7 +359,9 @@ export function processMessage({
     tasks: new Map(state.tasks),
   }, actions);
 
-  const loggedIds = [accountId, ...alsoAccountIds.filter((id) => id !== accountId)];
+  const loggedIds = ooo
+    ? [accountId]
+    : [accountId, ...alsoAccountIds.filter((id) => id !== accountId)];
   loggedIds.forEach((id) => {
     const liveAccount = nextState.accounts.get(id);
     const logged = actions.find((a) => a.action === 'log_comm' && a.accountId === id) || comm;

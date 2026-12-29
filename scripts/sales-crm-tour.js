@@ -37,7 +37,7 @@ export const TOUR_STEPS = [
   },
   {
     title: 'Auto-logged email',
-    body: 'When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link. A prospect reply can create a Follow up or Send samples task. If you emailed and heard nothing for 3 business days, a Nudge can appear. Invoice, order, and later manual notes do not get a nudge. Older notes that only have a summary still show.',
+    body: 'When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link. Later messages in the same thread stay on that account. Invoice and payment mail is not logged. An out-of-office reply does not count as their answer, so a Nudge can still appear after 3 business days. A prospect reply can create a Follow up or Send samples task. Older notes that only have a summary still show.',
   },
   {
     title: 'Reply suggestions and templates',

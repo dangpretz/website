@@ -153,6 +153,44 @@ describe('auto tasks', () => {
     assert.equal(actions.some((a) => a.description === TASK_SAMPLES), false);
   });
 
+  it('does not treat an out-of-office reply as the last inbound email for a nudge', () => {
+    const state = replayCrm([
+      {
+        action: 'create_account',
+        id: 'acct-venue',
+        name: 'Hopkins',
+        status: 'prospect',
+        contactEmail: 'cole@hopkinsbrewing.com',
+        repId: '4569',
+      },
+      {
+        action: 'log_comm',
+        id: 'c-out',
+        accountId: 'acct-venue',
+        type: 'email',
+        date: '2026-12-22',
+        direction: 'out',
+        subject: 'Checking in',
+      },
+      {
+        action: 'log_comm',
+        id: 'c-ooo',
+        accountId: 'acct-venue',
+        type: 'email',
+        date: '2026-12-23',
+        direction: 'in',
+        subject: 'Re: Checking in',
+        snippet: 'I am out of the office until January 5',
+        intent: 'ooo',
+      },
+    ]);
+    const nudges = nudgeActions({
+      state, config, now: new Date('2026-12-28T18:00:00Z'),
+    });
+    assert.equal(nudges.length, 1);
+    assert.equal(nudges[0].description, TASK_NUDGE);
+  });
+
   it('does not nudge when the account already has an open FU task', () => {
     const state = replayCrm([
       {
