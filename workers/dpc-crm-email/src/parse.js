@@ -118,6 +118,23 @@ export function parseForwardedOriginal(body) {
   return parseAddress(fromLine[1]);
 }
 
+// The sender's new text only: drop quoted history and the signature block.
+export function ownMessageText(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  const kept = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*>/.test(line)) break;
+    if (/^\s*On .+ wrote:\s*$/i.test(line)) break;
+    if (/^\s*-{2,}\s*Original Message\s*-{2,}/i.test(line)) break;
+    if (/^\s*From:\s.+/i.test(line) && i > 0) break;
+    if (/^\s*--\s*$/.test(line)) break;
+    if (/^\s*(thanks|thank you|best|regards|cheers)[,!]?\s*$/i.test(line) && kept.length) break;
+    kept.push(line);
+  }
+  return kept.join('\n').trim();
+}
+
 export function isNoReplyAddress(email) {
   const local = normalizeEmail(email).split('@')[0] || '';
   return /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|mailer-daemon|bounce|notifications?)$/i.test(local);

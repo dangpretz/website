@@ -53,6 +53,7 @@ describe('skip rules', () => {
     assert.equal(reasonFor({
       from: 'Paxton Pub <paxtonpub@gmail.com>',
       subject: 'Invoice 1842',
+      snippet: 'Invoice 1842 is attached. Amount due Friday.',
     }, account), 'customer-order');
   });
 

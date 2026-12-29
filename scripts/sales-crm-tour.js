@@ -37,7 +37,7 @@ export const TOUR_STEPS = [
   },
   {
     title: 'Auto-logged email',
-    body: 'When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link. Later messages in the same thread stay on that account. Invoice and payment mail is not logged. An out-of-office reply does not count as their answer, so a Nudge can still appear after 3 business days. A prospect reply can create a Follow up or Send samples task. Older notes that only have a summary still show.',
+    body: 'When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link. Later messages in the same thread stay on that account. A reply about an order, delivery, or pickup still logs, even in an invoice thread. Pure invoice and payment notices do not. A clear decline is logged and does not create a Follow up task. An out-of-office reply does not count as their answer. Older notes that only have a summary still show.',
   },
   {
     title: 'Reply suggestions and templates',

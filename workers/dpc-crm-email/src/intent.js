@@ -15,6 +15,7 @@
 // accept chip. LOG_ONLY / CRM_WRITES_ENABLED still gate every write.
 
 import { addCalendarDays } from './dates.js';
+import { ownMessageText } from './parse.js';
 
 const MONTHS = {
   january: 1,
@@ -53,13 +54,13 @@ const INTENT_RULES = [
   },
   {
     intent: 'ooo',
-    re: /\b(out of (the )?office|automatic reply|auto[\s-]?reply|away until|on vacation|limited access to email)\b/i,
+    re: /\b(out of (the )?office|automatic reply|i am away|i'm away|away until|on vacation|limited access to email)\b/i,
     suggestedStage: '',
     scoreBump: 0,
   },
   {
     intent: 'not_interested',
-    re: /\b(not interested|no thanks|no thank you|not a fit|we're all set|we are all set|please pass)\b/i,
+    re: /\b(not interested|no thanks|no thank you|not a fit|we're all set|we are all set|please pass|we'?ll pass|we will pass|not at this time|already have a vendor)\b/i,
     suggestedStage: 'lost',
     suggestedLostReason: 'Not interested',
     scoreBump: -20,
@@ -151,16 +152,46 @@ export function parseReferral(text) {
   };
 }
 
-export function looksLikeOutOfOffice(subject, snippet, body) {
-  const blob = `${subject || ''} ${snippet || ''} ${body || ''}`;
-  return INTENT_RULES.find((r) => r.intent === 'ooo').re.test(blob);
+const OOO_SUBJECT = /^\s*(automatic reply|auto[\s-]?reply|autoreply|out of (the )?office|ooo)\b/i;
+const OOO_OWN_TEXT = /\b(out of (the )?office|automatic reply|i am (currently )?away|i'm (currently )?away|away until|on vacation|limited access to email|i will be out)\b/i;
+
+export function looksLikeOutOfOffice(subject, snippet, body, headers = {}) {
+  if (OOO_SUBJECT.test(String(subject || ''))) return true;
+  const own = ownMessageText(`${snippet || ''}\n${body || ''}`);
+  if (OOO_OWN_TEXT.test(own)) return true;
+  const autoSubmitted = String(headers['auto-submitted'] || '').toLowerCase();
+  const autoHeader = (autoSubmitted && autoSubmitted !== 'no')
+    || headers['x-autoreply']
+    || headers['x-auto-response-suppress']
+    || String(headers.precedence || '').toLowerCase() === 'auto_reply';
+  // Auto-reply headers count only with OOO wording, so a delivery receipt
+  // or a human note that mentions someone else's auto-reply is not OOO.
+  return Boolean(autoHeader && /\b(out of (the )?office|away|vacation)\b/i.test(`${subject || ''} ${own}`));
+}
+
+export function isDeclineText(subject, snippet, body) {
+  const own = ownMessageText(`${subject || ''}\n${snippet || ''}\n${body || ''}`);
+  return /\b(not interested|we'?ll pass|we will pass|no thanks|no thank you|not at this time|already have a vendor)\b/i.test(own);
 }
 
 export function classifyReplyIntent({
   subject = '', snippet = '', body = '', today,
 } = {}) {
-  const blob = `${subject} ${snippet} ${body}`;
-  const rule = INTENT_RULES.find((r) => r.re.test(blob));
+  const own = ownMessageText(`${snippet}\n${body}`);
+  if (looksLikeOutOfOffice(subject, snippet, body)) {
+    return {
+      intent: 'ooo',
+      suggestedStage: '',
+      suggestedLostReason: '',
+      scoreBump: 0,
+      suggestedFollowUpDate: parseMentionedDate(`${subject} ${own}`, today),
+      referralName: '',
+      referralEmail: '',
+      suggestionAccepted: 'false',
+    };
+  }
+  const blob = `${subject} ${own}`;
+  const rule = INTENT_RULES.find((r) => r.intent !== 'ooo' && r.re.test(blob));
   if (!rule) return null;
 
   const result = {

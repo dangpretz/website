@@ -275,6 +275,38 @@ export function accountsLookDuplicate(a, b) {
   return na === nb || na.includes(nb) || nb.includes(na);
 }
 
+export function likelyDuplicateOf(account) {
+  const notes = String((account && account.notes) || '');
+  const hit = notes.match(/likely duplicate of\s+(.+)/i);
+  return hit ? hit[1].trim() : '';
+}
+
+export function findAccountByName(state, name) {
+  const want = normalizedAccountName(name);
+  if (!want) return null;
+  let found = null;
+  state.accounts.forEach((account) => {
+    if (found) return;
+    if (normalizedAccountName(account.name) === want) found = account;
+  });
+  return found;
+}
+
+export function namedAccountInText(state, text, exceptId) {
+  const blob = String(text || '').toLowerCase();
+  const hits = [];
+  state.accounts.forEach((account) => {
+    if (account.id === exceptId) return;
+    const name = String(account.name || '').toLowerCase().replace(/^the\s+/, '');
+    if (name && blob.includes(name)) hits.push(account);
+    else {
+      const tail = name.split(/\s+-\s+/).pop();
+      if (tail && tail.length >= 6 && blob.includes(tail)) hits.push(account);
+    }
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
 export function sharedAddressMayFanOut(state, accountIds) {
   const ids = [...new Set(accountIds || [])].filter((id) => state.accounts.has(id));
   if (ids.length !== 2) return false;

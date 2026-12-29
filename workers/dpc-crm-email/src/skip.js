@@ -1,5 +1,7 @@
 import { looksLikeOutOfOffice } from './intent.js';
-import { emailDomain, isNoReplyAddress, normalizeEmail } from './parse.js';
+import {
+  emailDomain, isNoReplyAddress, normalizeEmail, ownMessageText,
+} from './parse.js';
 import { outsideParties } from './match.js';
 
 function includesAny(haystack, needles) {
@@ -51,25 +53,24 @@ export function isAutomatedParty(party) {
 
 const BULK_CATEGORIES = ['CATEGORY_UPDATES', 'CATEGORY_PROMOTIONS', 'CATEGORY_FORUMS', 'CATEGORY_SOCIAL'];
 
-const BILLING_SUBJECT = /\b(invoice|invoices|payment receipt|payment notice|payment confirmation|payment received|credit[\s-]?card|statement|receipt|paid in full|amount due)\b/i;
-const PAYMENT_ONLY = /\b(payment (received|confirmed|confirmation|sent|posted)|thank you for (your )?payment|invoice (paid|attached)|paid in full|your payment)\b/i;
-const SALES_PASSING = /\b(pretzels?|samples?|pricing|price list|wholesale|concessions?)\b/i;
-const BILLING_SENDER = /(^|\.)(quickbooks\.com|intuit\.com|squareup\.com|square\.com)$/i;
+const BILLING_OWN = /\b(invoice|invoices|payment receipt|payment notice|payment confirmation|payment received|credit[\s-]?card|statement|amount due|paid in full|thank you for (your )?payment)\b/i;
+const SALES_OWN = /\b(orders?|ordering|delivery|deliver|pickup|pick[\s-]?up|sysco|products?|cases?|boxes?|bags?|plain|garlic|parm|pretzels?|samples?|pricing)\b/i;
+const BILLING_SENDER = /(^|\.)(quickbooks\.com|intuit\.com|squareup\.com|square\.com|paypal\.com|stripe\.com)$/i;
 
 export function isBillingMail(message) {
   const from = normalizeEmail(message && message.from && message.from.email);
   const domain = from.split('@')[1] || '';
+  if (BILLING_SENDER.test(domain)) return true;
+  const own = ownMessageText(
+    (message && message.bodyText) || (message && message.snippet) || '',
+  );
+  // A human reply in an invoice thread is sales when its own new text is
+  // about an order, delivery, product, Sysco, or pickup.
+  if (SALES_OWN.test(own)) return false;
+  if (BILLING_OWN.test(own)) return true;
   const subject = String((message && message.subject) || '');
-  const snippet = String((message && message.snippet) || '');
-  const body = String((message && message.bodyText) || '');
-  if (BILLING_SENDER.test(domain) && /\b(invoice|payment|receipt|statement)\b/i.test(`${subject} ${snippet}`)) {
-    return true;
-  }
-  if (BILLING_SUBJECT.test(subject)) return true;
-  const blob = `${subject} ${snippet} ${body}`;
-  // A short payment confirmation is billing. A sales reply that only
-  // mentions an invoice in passing still logs.
-  if (PAYMENT_ONLY.test(blob) && !SALES_PASSING.test(blob)) return true;
+  const reply = /^\s*(re|fw|fwd)\s*:/i.test(subject);
+  if (!own && !reply && BILLING_OWN.test(subject)) return true;
   return false;
 }
 
@@ -88,7 +89,12 @@ export function skipReason(message, config, matchedAccount, context = {}) {
   const fromInternal = emailDomain(from.email) === config.internalDomain;
   const outsideRecipients = outsideParties(recipients, config);
 
-  const ooo = looksLikeOutOfOffice(message.subject, message.snippet, '');
+  const ooo = looksLikeOutOfOffice(
+    message.subject,
+    message.snippet,
+    message.bodyText,
+    message.headers || {},
+  );
 
   const headers = message.headers || {};
   // Mail sent to info@ arrives through a Google Group, which stamps every
@@ -145,10 +151,13 @@ export function skipReason(message, config, matchedAccount, context = {}) {
   }
 
   if (matchedAccount && matchedAccount.status === 'active') {
-    // Subject only: a sales reply from an active customer often mentions
-    // "invoice" or "your order" in the body (RoHa, Hopkins) and must still log.
-    const blob = ` ${message.subject || ''} `;
-    if (includesAny(blob, config.orderKeywords)) return 'customer-order';
+    // Pure invoice notices stay skipped. A human order, delivery, or pickup
+    // reply still logs, even when the thread subject mentions an invoice.
+    const own = ownMessageText(message.bodyText || message.snippet || '');
+    const subject = String(message.subject || '');
+    if (!SALES_OWN.test(own) && includesAny(` ${subject} `, ['invoice', 'statement', 'receipt', 'payment'])) {
+      return 'customer-order';
+    }
   }
 
   return null;

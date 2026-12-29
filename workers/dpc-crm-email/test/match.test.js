@@ -513,4 +513,208 @@ describe('matching', () => {
     assert.equal(ooo.skipped, null);
     assert.equal(ooo.actions.filter((a) => a.action === 'log_comm').length, 1);
   });
+
+  it('logs human order replies in invoice threads and still skips pure invoice notices', () => {
+    const orders = replayCrm([
+      {
+        action: 'create_account', id: 'acct-highland', name: 'Twisted Sugar Highland', status: 'active', contactEmail: 'calvin@highland.example', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-stg', name: 'St George', status: 'active', contactEmail: 'diane@stgeorge.example', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-herriman', name: 'Herriman', status: 'active', contactEmail: 'herriman@venue.example', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-brian', name: 'Brian Venue', status: 'prospect', contactEmail: 'brian@venue.example', repId: '4569',
+      },
+    ]);
+    const cases = [
+      {
+        id: 'calvin',
+        from: 'Calvin Hill <calvin@highland.example>',
+        subject: 'Re: Invoice for Highland, Spanish Fork and Payson',
+        snippet: 'Order for Highland, Spanish Fork and Payson. What delivery date can you do?',
+        accountId: 'acct-highland',
+      },
+      {
+        id: 'stg',
+        from: 'Diane <diane@stgeorge.example>',
+        subject: 'Re: Invoice',
+        snippet: 'Pickup order for Derek. Can you seal the bags?',
+        accountId: 'acct-stg',
+      },
+      {
+        id: 'herriman',
+        from: 'Herriman <herriman@venue.example>',
+        subject: 'Re: Invoice Dec 16',
+        snippet: 'Order a box of plain and a box of garlic parm. Is that available through Sysco?',
+        accountId: 'acct-herriman',
+      },
+      {
+        id: 'brian',
+        from: 'Brian <brian@venue.example>',
+        subject: 'Re: Invoice',
+        snippet: 'Let me know when we can order from Sysco.',
+        accountId: 'acct-brian',
+      },
+    ];
+    cases.forEach((row) => {
+      const result = processMessage({
+        raw: gmailRaw({
+          id: row.id,
+          from: row.from,
+          subject: row.subject,
+          snippet: row.snippet,
+          body: `${row.snippet}\n\nOn Tue, Dec 1, 2026, billing wrote:\n> Invoice 1842 is attached. Amount due.`,
+        }),
+        mailbox: 'emery@dangerouspretzel.com',
+        state: orders,
+        config,
+      });
+      assert.equal(result.skipped, null, row.id);
+      assert.equal(result.actions.find((a) => a.action === 'log_comm').accountId, row.accountId);
+    });
+
+    const notice = processMessage({
+      raw: gmailRaw({
+        id: 'notice',
+        from: 'QuickBooks <invoice@quickbooks.com>',
+        subject: 'Invoice 2201',
+        snippet: 'Your invoice is ready. Amount due.',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: orders,
+      config,
+    });
+    assert.equal(notice.skipped, 'billing');
+  });
+
+  it('does not treat a passing auto-reply mention or a normal reply as out of office', () => {
+    const oooState = replayCrm([
+      {
+        action: 'create_account', id: 'acct-michele', name: 'The State Room', status: 'prospect', contactEmail: 'pat@venue.example', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-kylee', name: 'Kylee Venue', status: 'prospect', contactEmail: 'kylee@venue.example', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-tracy', name: 'Tracy Aviary', status: 'prospect', contactEmail: 'tracy@aviary.example', repId: '4569',
+      },
+    ]);
+    const mention = processMessage({
+      raw: gmailRaw({
+        from: 'Pat <pat@venue.example>',
+        subject: 'Re: Pretzels',
+        snippet: "Michele's auto-reply sent me your way. Can we talk pricing?",
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: oooState,
+      config,
+    });
+    assert.equal(mention.skipped, null);
+    assert.notEqual(mention.actions.find((a) => a.action === 'log_comm').intent, 'ooo');
+
+    const kylee = processMessage({
+      raw: gmailRaw({
+        id: 'kylee',
+        from: 'Kylee <kylee@venue.example>',
+        subject: 'Re: Samples',
+        snippet: 'lemme check in with our supply. Back soon',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: oooState,
+      config,
+    });
+    assert.equal(kylee.skipped, null);
+    assert.notEqual(kylee.actions.find((a) => a.action === 'log_comm').intent, 'ooo');
+
+    const tracy = processMessage({
+      raw: gmailRaw({
+        id: 'tracy',
+        from: 'Tracy <tracy@aviary.example>',
+        subject: 'Re: Pretzels',
+        snippet: 'Can we meet next week to talk about pretzels?',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state: oooState,
+      config,
+    });
+    assert.equal(tracy.skipped, null);
+    assert.notEqual(tracy.actions.find((a) => a.action === 'log_comm').intent, 'ooo');
+  });
+
+  it('logs Drew West Point mail to Twisted Sugar West Point, not the Syracuse duplicate', () => {
+    const sugar = replayCrm([
+      {
+        action: 'create_account',
+        id: 'acct-syr',
+        name: 'Twisted Sugar Syracuse',
+        status: 'prospect',
+        contactEmail: 'syracuse@twistedsugar.com',
+        notes: 'Likely duplicate of Twisted Sugar - West Point',
+        repId: '4569',
+      },
+      {
+        action: 'create_account',
+        id: 'acct-wp',
+        name: 'Twisted Sugar - West Point',
+        status: 'prospect',
+        contactEmail: 'westpoint@twistedsugar.com',
+        repId: '4569',
+      },
+    ]);
+    const result = processMessage({
+      raw: gmailRaw({
+        from: 'Drew Sparks <drew@dangerouspretzel.com>',
+        to: 'syracuse@twistedsugar.com',
+        subject: 'Re: Pretzels this week for West Point?',
+        snippet: 'Checking on pretzels this week for West Point.',
+      }),
+      mailbox: 'drew@dangerouspretzel.com',
+      state: sugar,
+      config,
+    });
+    assert.equal(result.skipped, null);
+    assert.equal(result.actions.find((a) => a.action === 'log_comm').accountId, 'acct-wp');
+  });
+
+  it('logs a clear decline and does not create a Follow up task', () => {
+    const declines = [
+      ['Meadowlark', 'not interested'],
+      ['Bananas', "we'll pass"],
+      ['Howelsen', 'no thanks'],
+      ['Stumptown', 'not at this time'],
+      ['Maverick', 'we already have a vendor'],
+      ['The Ruth', 'no thanks'],
+      ['Parker Theatre', 'not interested'],
+    ];
+    declines.forEach(([name, phrase], i) => {
+      const email = `buyer${i}@decline.example`;
+      const declineState = replayCrm([
+        {
+          action: 'create_account',
+          id: `acct-${i}`,
+          name,
+          status: 'prospect',
+          contactEmail: email,
+          repId: '4569',
+        },
+      ]);
+      const result = processMessage({
+        raw: gmailRaw({
+          id: `dec-${i}`,
+          from: `Buyer <${email}>`,
+          subject: 'Re: Pretzels',
+          snippet: phrase,
+        }),
+        mailbox: 'emery@dangerouspretzel.com',
+        state: declineState,
+        config,
+      });
+      assert.equal(result.skipped, null, name);
+      assert.equal(result.actions.some((a) => a.action === 'log_comm'), true, name);
+      assert.equal(result.actions.some((a) => a.action === 'create_task'), false, name);
+    });
+  });
 });

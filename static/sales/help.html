@@ -96,9 +96,10 @@ h2{font-size:18px;margin:0 0 8px}
       <li>Mail matches an existing account by the contact email, or by another address saved in the account notes or earlier messages. A shared company domain alone does not pick the account.</li>
       <li>Once a thread is logged to an account, later messages in that thread stay on the same account.</li>
       <li>If one contact belongs to two different venues, the CRM uses the thread or the venue name. If it still cannot tell, it logs the email on both. An address on more than two accounts, or on accounts that look like duplicates, is skipped unless the thread or venue name picks one.</li>
-      <li>Invoices, payment receipts, payment notices, credit-card mail, and statements are not logged, and they do not create tasks or nudges. A sales reply that only mentions an invoice in passing still logs.</li>
-      <li>A prospect reply can add a Follow up task, or Send samples when they ask for samples. If you wrote and they have not answered for 3 business days, a Nudge can appear on Today.</li>
-      <li>An out-of-office reply is not treated as their answer, and it is logged on one account only. Nudges are not created when a later call, visit, or note is already logged.</li>
+      <li>Pure invoice and payment notices are not logged. A human reply about an order, delivery date, product, Sysco, or pickup still logs, even when the thread subject mentions an invoice.</li>
+      <li>If an account is noted as a likely duplicate, the email logs to the main account. If the subject or message names the other location, it logs there. Duplicate accounts are not nudged.</li>
+      <li>A prospect reply can add a Follow up task, or Send samples when they ask for samples. A clear decline is logged and does not create a Follow up or a later Nudge.</li>
+      <li>An out-of-office reply is judged from the subject, auto-reply headers, or the sender’s own new text. It is not treated as their answer, and it is logged on one account only.</li>
       <li>Older notes that only have a summary still show.</li>
     </ol>
   </section>
@@ -152,7 +153,7 @@ h2{font-size:18px;margin:0 0 8px}
 
   <section>
     <h2>What’s new tour</h2>
-    <p>The tour opens once per CRM version. This page covers v1.20, including thread matching, billing mail, and out-of-office replies. Tap ? Help in the sidebar to open the tour again.</p>
+    <p>The tour opens once per CRM version. This page covers v1.21, including order replies, duplicate accounts, and declines. Tap ? Help in the sidebar to open the tour again.</p>
   </section>
 </main>
 </body>

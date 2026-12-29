@@ -7,6 +7,9 @@ import {
   subjectMentionsKnownAccount,
   domainUsedByAnyAccount,
   outsideParties,
+  findAccountByName,
+  likelyDuplicateOf,
+  namedAccountInText,
   referenceAccountIds,
   sharedAddressMayFanOut,
   threadAccountIds,
@@ -22,9 +25,11 @@ import {
   parseForwardedOriginal,
   snippet200,
 } from './parse.js';
-import { classifyReplyIntent, intentLogFields, looksLikeOutOfOffice } from './intent.js';
+import {
+  classifyReplyIntent, intentLogFields, isDeclineText, looksLikeOutOfOffice,
+} from './intent.js';
 import { isBillingMail, isVendorParty, skipReason } from './skip.js';
-import { tasksForInboundProspectReply, isBillingSubject, isAutoReplyComm } from './tasks.js';
+import { tasksForInboundProspectReply, isAutoReplyComm } from './tasks.js';
 
 const SALES_WORDS = /\b(pretzels?|samples?|sampling|wholesale|concessions?|menu|distributor|sysco|us foods|pricing|price list)\b/i;
 const NON_SALES_WORDS = /\b(invoice|invoices|payment|paid|statement|paystub|paystubs|payroll|insurance|coverage|loan|quote request|settlement|termination|tax exempt|permit|permits|schedule is out|shifts?|verification|receipt|sales report|whistleblower|case no)\b/i;
@@ -207,6 +212,24 @@ export function processMessage({
     }
   }
 
+  if (match && match.accountId) {
+    const matched = state.accounts.get(match.accountId);
+    const named = namedAccountInText(
+      state,
+      `${message.subject || ''} ${message.snippet || ''} ${message.bodyText || ''}`,
+      match.accountId,
+    );
+    const canonicalName = likelyDuplicateOf(matched);
+    const canonical = canonicalName ? findAccountByName(state, canonicalName) : null;
+    if (named && (canonical || likelyDuplicateOf(named) || (matched && /twisted sugar/i.test(matched.name || '')))) {
+      match = { accountId: named.id, via: 'duplicate-named' };
+      alsoAccountIds = [];
+    } else if (canonical) {
+      match = { accountId: canonical.id, via: 'duplicate-canonical' };
+      alsoAccountIds = [];
+    }
+  }
+
   const matchedAccount = match ? state.accounts.get(match.accountId) : null;
   const probe = {
     ...message,
@@ -339,8 +362,17 @@ export function processMessage({
     Object.assign(comm, intentLogFields(classified));
   }
   actions.push(comm);
-  const ooo = looksLikeOutOfOffice(message.subject, message.snippet, message.bodyText)
-    || comm.intent === 'ooo';
+  const ooo = looksLikeOutOfOffice(
+    message.subject,
+    message.snippet,
+    message.bodyText,
+    message.headers || {},
+  ) || comm.intent === 'ooo';
+  const declined = direction === 'in' && isDeclineText(
+    message.subject,
+    message.snippet,
+    message.bodyText,
+  );
   // Out-of-office replies stay on one account.
   if (!ooo) {
     alsoAccountIds.filter((id) => id !== accountId).forEach((id) => {
@@ -366,7 +398,7 @@ export function processMessage({
     const liveAccount = nextState.accounts.get(id);
     const logged = actions.find((a) => a.action === 'log_comm' && a.accountId === id) || comm;
     // Billing threads and automatic replies are not prospect replies.
-    if (!isBillingSubject(logged.subject) && !isAutoReplyComm(logged)) {
+    if (!declined && !isAutoReplyComm(logged)) {
       tasksForInboundProspectReply({
         state: nextState,
         account: liveAccount,
