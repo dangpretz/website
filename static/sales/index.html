@@ -99,6 +99,23 @@ body{font-family:'Manrope',system-ui,sans-serif;font-size:14px;color:var(--text)
 .badge-email{background:#dbeafe;color:#1d4ed8}
 .badge-in-person,.badge-in_person{background:#d1fae5;color:#065f46}
 .badge-text{background:#fef9c3;color:#854d0e}
+.badge-contacted{background:#e0f2fe;color:#075985}
+.badge-engaged{background:#ede9fe;color:#5b21b6}
+.badge-samples{background:#ffedd5;color:#9a3412}
+.badge-negotiating{background:#fef9c3;color:#854d0e}
+.badge-lost{background:#fee2e2;color:#b91c1c}
+.badge-missing{background:#fee2e2;color:#991b1b}
+.col-contacted .kanban-col-header{background:#e0f2fe;color:#075985}
+.col-engaged .kanban-col-header{background:#ede9fe;color:#5b21b6}
+.col-samples .kanban-col-header{background:#ffedd5;color:#9a3412}
+.col-negotiating .kanban-col-header{background:#fef9c3;color:#854d0e}
+.col-lost .kanban-col-header{background:#fee2e2;color:#b91c1c}
+.today-task,.stale-row,.sample-card{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--border)}
+.today-actions{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.bulk-bar{display:none;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:#fff;border:1px solid var(--border);border-radius:var(--radius)}
+.bulk-bar.show{display:flex}
+.quick-log{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 16px}
+.review-box{background:#fff7ed;border:1px solid #fdba74;border-radius:var(--radius);padding:12px 14px;margin-bottom:14px}
 
 /* ── Tables ── */
 .tbl{width:100%;border-collapse:collapse;font-size:13px}
@@ -321,8 +338,10 @@ textarea{resize:vertical;min-height:70px}
     <div class="sidebar-logo">🥨 DPC Sales</div>
     <a class="sidebar-hub" href="../index.html">&larr; Staff Hub</a>
     <ul class="sidebar-nav" id="sidebar-nav">
-      <li class="active" data-view="dashboard">📊 Dashboard</li>
+      <li class="active" data-view="today">☀️ Today</li>
+      <li data-view="dashboard">📊 Dashboard</li>
       <li data-view="accounts">🏢 Accounts</li>
+      <li data-view="samples">📦 Samples</li>
       <li data-view="pricing">💲 Pricing</li>
       <li data-view="pipeline">📋 Pipeline</li>
       <li data-view="tasks">✅ Tasks</li>
@@ -349,8 +368,17 @@ textarea{resize:vertical;min-height:70px}
       <span class="mobile-header-title" id="mobile-header-title">Dashboard</span>
     </div>
 
+    <!-- Today -->
+    <div id="view-today" class="view active">
+      <div class="view-header">
+        <div class="view-title">Today</div>
+        <button class="btn btn-outline btn-sm" id="today-refresh">↻ Refresh</button>
+      </div>
+      <div id="today-content"></div>
+    </div>
+
     <!-- Dashboard -->
-    <div id="view-dashboard" class="view active">
+    <div id="view-dashboard" class="view">
       <div class="view-header">
         <div class="view-title">Dashboard</div>
         <button class="btn btn-outline btn-sm" id="dash-refresh">↻ Refresh</button>
@@ -376,16 +404,40 @@ textarea{resize:vertical;min-height:70px}
           <option value="">All Segments</option>
         </select>
         <select class="filter-select" id="acct-status-filter">
-          <option value="">All Statuses</option>
-          <option value="active">Active</option>
+          <option value="">All Stages</option>
           <option value="prospect">Prospect</option>
-          <option value="inactive">Inactive</option>
+          <option value="contacted">Contacted</option>
+          <option value="engaged">Engaged</option>
+          <option value="samples">Samples</option>
+          <option value="negotiating">Negotiating</option>
+          <option value="active">Active</option>
+          <option value="lost">Lost / Not now</option>
+          <option value="inactive">Inactive (legacy)</option>
+        </select>
+        <select class="filter-select" id="acct-missing-filter">
+          <option value="">All contact info</option>
+          <option value="missing">Fix missing info</option>
         </select>
         <select class="filter-select" id="acct-rep-filter" style="display:none">
           <option value="">All Reps</option>
         </select>
       </div>
+      <div class="bulk-bar" id="acct-bulk-bar">
+        <span id="acct-bulk-count">0 selected</span>
+        <select class="filter-select" id="bulk-stage"><option value="">Set stage…</option></select>
+        <select class="filter-select" id="bulk-owner"><option value="">Set owner…</option></select>
+        <button class="btn btn-outline btn-sm" id="bulk-task-btn">Add task</button>
+        <button class="btn btn-outline btn-sm" id="bulk-lost-btn">Close Lost / Not now</button>
+      </div>
       <div id="accounts-table-wrap"></div>
+    </div>
+
+    <!-- Samples board -->
+    <div id="view-samples" class="view">
+      <div class="view-header">
+        <div class="view-title">Samples</div>
+      </div>
+      <div id="samples-content"></div>
     </div>
 
     <!-- Account detail -->
@@ -540,12 +592,17 @@ textarea{resize:vertical;min-height:70px}
         <div class="form-group"><label>Status *</label>
           <select id="acct-status">
             <option value="prospect">Prospect</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
+            <option value="contacted">Contacted</option>
+            <option value="engaged">Engaged</option>
+            <option value="samples">Samples</option>
+            <option value="negotiating">Negotiating / Pricing</option>
+            <option value="active">Active customer</option>
+            <option value="lost">Lost / Not now</option>
           </select>
         </div>
         <div class="form-group"><label>Next Follow-up</label><input id="acct-followup" type="date"></div>
       </div>
+      <div class="modal-err" id="acct-dup-warn"></div>
       <div class="modal-err" id="acct-err"></div>
     </div>
     <div class="modal-footer">
@@ -620,6 +677,8 @@ textarea{resize:vertical;min-height:70px}
             <option value="email">Email</option>
             <option value="in-person">In-person</option>
             <option value="text">Text</option>
+            <option value="voicemail">Voicemail</option>
+            <option value="sample-drop">Sample drop</option>
           </select>
         </div>
         <div class="form-group"><label>Date *</label><input id="comm-date" type="date"></div>
@@ -896,6 +955,11 @@ import {
   resolveCommissionsConfig, pricingKey, resolveTierPct, collectCustomerNames, priceableSkusFor,
 } from '../../scripts/commissions.js';
 import { repByCustomerFromAccounts, derivePlannerOrders } from '../../scripts/sales-crm.js?v=2026-11-11-planner-orders';
+import {
+  SALES_STAGES, QUICK_LOG_TYPES, denverToday, canonicalStage, stageLabel,
+  missingContactFields, findDuplicateAccounts, todayQueue, accountsSuggestedActive,
+  sampleBoard, preserveAccountNotes, originalDueDate, snoozeCount, snoozeDueDate,
+} from '../../scripts/sales-crm-workbench.js';
 
 // ── Config ──────────────────────────────────────────────────────────────────
 const LOG_PATH = '/dangpretz/sales-crm';
@@ -906,7 +970,7 @@ const PRICING_LOG_PATH = '/dangpretz/commissions-config';
 const DELIVERY_LOG_PATH = '/dangpretz/delivery-planner';
 // Bump on every release — shown on the sidebar and Settings → About so a stale
 // browser-cached copy of this page is easy to spot.
-const CRM_VERSION = 'v1.10';
+const CRM_VERSION = 'v1.12';
 document.querySelectorAll('.crm-version').forEach(el => { el.textContent = CRM_VERSION; });
 const RISK_KEY = 'crm-risk-days';
 const REP_COLORS = [
@@ -955,7 +1019,8 @@ function repBadgeStyle(repId) {
 
 // ── State ────────────────────────────────────────────────────────────────────
 let STATE = { accounts: new Map(), deals: new Map(), tasks: new Map(), comms: [], orders: [], samples: [], receipts: [], mileage: [], notes: [], locations: [], contacts: [], documents: [], segments: ['restaurant','institution','distributor'], mileageRate: '', googleConfig: { clientId: '', folderId: '' } };
-let currentView = 'dashboard';
+let currentView = 'today';
+let selectedAccountIds = new Set();
 let currentAccountId = null;
 let currentDetailTab = 'overview';
 let currentReportTab = 'revenue';
@@ -982,7 +1047,7 @@ const genId = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const fmt$ = n => '$' + Number(n||0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
 const fmtDate = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : '—';
-const today = () => new Date().toISOString().split('T')[0];
+const today = () => denverToday();
 const daysAgo = s => { if (!s) return Infinity; const ms = new Date(today()) - new Date(s); return Math.floor(ms / 86400000); };
 const daysUntil = s => { if (!s) return Infinity; const ms = new Date(s) - new Date(today()); return Math.floor(ms / 86400000); };
 const capitalize = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
@@ -993,7 +1058,7 @@ const segBarColor = s => { const i = getSegments().indexOf(s); return SEG_COLORS
 const segOptions = (blank = 'All Segments') => `<option value="">${esc(blank)}</option>` + getSegments().map(s => `<option value="${esc(s)}">${esc(capitalize(s))}</option>`).join('');
 const segBadge = s => badge(capitalize(s), s);
 const stageBadge = s => badge(capitalize(s?.replace('-',' ')), s);
-const statusBadge = s => badge(capitalize(s), s);
+const statusBadge = s => badge(stageLabel(s), canonicalStage(s));
 
 // ── Google Drive photo upload ─────────────────────────────────────────────────
 let driveAccessToken = null;
@@ -1195,7 +1260,7 @@ function showApp() {
     populateRepFilterDropdown(document.getElementById('doc-rep-filter'));
   }
   updateDriveAuthUI();
-  navigate('dashboard');
+  navigate(currentRepId === 'admin' ? 'dashboard' : 'today');
 }
 
 function applyLogs(logs) {
@@ -1211,7 +1276,14 @@ function applyLogs(logs) {
     } else if (action === 'create_deal' || action === 'update_deal') {
       STATE.deals.set(row.id, { ...(STATE.deals.get(row.id) || {}), ...row });
     } else if (action === 'create_task' || action === 'update_task') {
-      STATE.tasks.set(row.id, { ...(STATE.tasks.get(row.id) || {}), ...row });
+      const prev = STATE.tasks.get(row.id) || {};
+      const merged = { ...prev, ...row };
+      if (!merged.originalDueDate) merged.originalDueDate = prev.originalDueDate || prev.dueDate || row.dueDate || '';
+      if (action === 'update_task' && row.dueDate && prev.dueDate && row.dueDate !== prev.dueDate) {
+        merged.snoozeCount = String((Number(prev.snoozeCount) || 0) + 1);
+      }
+      if (row.snoozeCount != null) merged.snoozeCount = row.snoozeCount;
+      STATE.tasks.set(row.id, merged);
     } else if (action === 'log_comm') {
       if (!STATE.comms.find(c => c.id === row.id)) STATE.comms.push(row);
     } else if (action === 'log_order') {
@@ -1369,7 +1441,7 @@ function closeMobileSidebar() {
 }
 
 // ── Navigation ────────────────────────────────────────────────────────────────
-const VIEW_TITLES = { dashboard:'Dashboard', accounts:'Accounts', 'account-detail':'Account', pricing:'Pricing', pipeline:'Pipeline', tasks:'Tasks', receipts:'Receipts', documents:'Documents', reports:'Reports', settings:'Settings' };
+const VIEW_TITLES = { today:'Today', dashboard:'Dashboard', accounts:'Accounts', samples:'Samples', 'account-detail':'Account', pricing:'Pricing', pipeline:'Pipeline', tasks:'Tasks', receipts:'Receipts', documents:'Documents', reports:'Reports', settings:'Settings' };
 
 function navigate(view, params = {}) {
   currentView = view;
@@ -1382,7 +1454,9 @@ function navigate(view, params = {}) {
   if (navItem) navItem.classList.add('active');
   const titleEl = document.getElementById('mobile-header-title');
   if (titleEl) titleEl.textContent = VIEW_TITLES[view] || '';
-  if (view === 'dashboard') renderDashboard();
+  if (view === 'today') renderToday();
+  else if (view === 'dashboard') renderDashboard();
+  else if (view === 'samples') renderSamples();
   else if (view === 'accounts') renderAccounts();
   else if (view === 'pricing') renderPricing();
   else if (view === 'account-detail') { currentAccountId = params.id; renderAccountDetail(params.id); }
@@ -1517,12 +1591,15 @@ function renderAccounts() {
   const search = document.getElementById('acct-search').value.toLowerCase();
   const seg = document.getElementById('acct-seg-filter').value;
   const status = document.getElementById('acct-status-filter').value;
+  const missingOnly = document.getElementById('acct-missing-filter')?.value === 'missing';
   const repFilter = isAdmin ? (document.getElementById('acct-rep-filter').value) : '';
   let accounts = [...STATE.accounts.values()];
   if (!showAll) accounts = accounts.filter(a => a.repId === currentRepId);
   if (search) accounts = accounts.filter(a => a.name?.toLowerCase().includes(search) || a.contactName?.toLowerCase().includes(search));
   if (seg) accounts = accounts.filter(a => a.segment === seg);
-  if (status) accounts = accounts.filter(a => a.status === status);
+  if (status === 'lost') accounts = accounts.filter(a => canonicalStage(a.status) === 'lost');
+  else if (status) accounts = accounts.filter(a => canonicalStage(a.status) === status || a.status === status);
+  if (missingOnly) accounts = accounts.filter(a => missingContactFields(a).length);
   if (repFilter === '__unassigned__') accounts = accounts.filter(a => (a.repId || 'admin') === 'admin');
   else if (repFilter) accounts = accounts.filter(a => (a.repId || 'admin') === repFilter);
   accounts.sort((a, b) => {
@@ -1543,12 +1620,14 @@ function renderAccounts() {
     return acctSortDir === 'asc' ? cmp : -cmp;
   });
 
-  const colCount = showAll ? 7 : 6;
+  const colCount = showAll ? 8 : 7;
   const rows = accounts.map(a => {
     const m = getAccountMetrics(a.id);
     const canEdit = isAdmin || a.repId === currentRepId || !a.repId;
+    const missing = missingContactFields(a);
     return `<tr class="clickable" data-account-id="${a.id}">
-      <td><strong>${esc(a.name)}</strong></td>
+      <td><input type="checkbox" class="acct-select" data-select-acct="${a.id}" ${selectedAccountIds.has(a.id)?'checked':''}></td>
+      <td><strong>${esc(a.name)}</strong>${missing.length ? ` <span class="badge badge-missing" title="Missing ${missing.join(', ')}">missing ${esc(missing.join('/'))}</span>` : ''}</td>
       <td>${segBadge(a.segment)}</td>
       <td>${statusBadge(a.status)}</td>
       ${showAll ? `<td>${isAdmin
@@ -1572,6 +1651,7 @@ function renderAccounts() {
     <div class="card" style="overflow:hidden"><div class="tbl-wrap">
       <table class="tbl">
         <thead><tr>
+          <th></th>
           <th data-acct-sort="name" style="cursor:pointer;user-select:none">Account${acctSortCol==='name' ? (acctSortDir==='asc' ? ' ▲' : ' ▼') : ''}</th>
           <th>Segment</th><th>Status</th>
           ${showAll ? '<th>Rep</th>' : ''}
@@ -1598,10 +1678,19 @@ function renderAccounts() {
 
   document.querySelectorAll('.clickable[data-account-id]').forEach(row => {
     row.addEventListener('click', e => {
-      if (e.target.closest('button, select')) return;
+      if (e.target.closest('button, select, input')) return;
       navigate('account-detail', { id: row.dataset.accountId });
     });
   });
+  document.querySelectorAll('[data-select-acct]').forEach(box => {
+    box.addEventListener('click', e => e.stopPropagation());
+    box.addEventListener('change', () => {
+      if (box.checked) selectedAccountIds.add(box.dataset.selectAcct);
+      else selectedAccountIds.delete(box.dataset.selectAcct);
+      updateBulkBar();
+    });
+  });
+  updateBulkBar();
   document.querySelectorAll('[data-edit-acct]').forEach(btn => {
     btn.addEventListener('click', e => { e.stopPropagation(); openAccountModal(btn.dataset.editAcct); });
   });
@@ -1864,6 +1953,7 @@ function renderAccountDetail(id) {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${canEdit ? `<button class="btn btn-outline btn-sm" id="det-edit-btn">Edit</button>` : ''}
         <button class="btn btn-outline btn-sm" id="det-comm-btn">Log Contact</button>
+        ${QUICK_LOG_TYPES.map(t => `<button class="btn btn-outline btn-sm" data-quick-log="${t.id}">${esc(t.label)}</button>`).join('')}
         <button class="btn btn-red btn-sm" id="det-order-btn">+ Order</button>
         <button class="btn btn-outline btn-sm" id="det-sample-btn">+ Sample</button>
         ${canEdit ? `<button class="btn btn-outline btn-sm" id="det-delete-btn" style="color:var(--red);border-color:var(--red)">Delete</button>` : ''}
@@ -1877,6 +1967,9 @@ function renderAccountDetail(id) {
   document.getElementById('back-to-accounts').addEventListener('click', () => navigate('accounts'));
   if (canEdit) document.getElementById('det-edit-btn')?.addEventListener('click', () => openAccountModal(id));
   document.getElementById('det-comm-btn').addEventListener('click', () => openCommModal(id));
+  document.querySelectorAll('[data-quick-log]').forEach(btn => {
+    btn.addEventListener('click', () => quickLog(id, btn.dataset.quickLog));
+  });
   document.getElementById('det-order-btn').addEventListener('click', () => openOrderModal(id));
   document.getElementById('det-sample-btn').addEventListener('click', () => openSampleModal(id));
   if (canEdit) document.getElementById('det-delete-btn')?.addEventListener('click', async () => {
@@ -2152,9 +2245,9 @@ function renderPipeline() {
   const isAdmin = currentRepId === 'admin';
   const segF = document.getElementById('pipe-seg-filter').value;
   const repF = isAdmin ? (document.getElementById('pipe-rep-filter').value) : '';
-  const statuses = ['prospect','active','inactive'];
-  const statusLabel = {prospect:'Prospect',active:'Active',inactive:'Inactive'};
-  const borderColor = {prospect:'#aaa',active:'#16a34a',inactive:'#dc2626'};
+  const statuses = SALES_STAGES.map(s => s.id);
+  const statusLabel = Object.fromEntries(SALES_STAGES.map(s => [s.id, s.label]));
+  const borderColor = {prospect:'#aaa',contacted:'#0284c7',engaged:'#7c3aed',samples:'#ea580c',negotiating:'#ca8a04',active:'#16a34a',lost:'#dc2626'};
 
   const acctsByStatus = {};
   statuses.forEach(s => acctsByStatus[s] = []);
@@ -2162,13 +2255,23 @@ function renderPipeline() {
     if (!isAdmin && acct.repId !== currentRepId) return;
     if (segF && acct.segment !== segF) return;
     if (repF && acct.repId !== repF) return;
-    const col = acct.status || 'prospect';
+    const col = canonicalStage(acct.status);
     if (acctsByStatus[col]) acctsByStatus[col].push(acct);
-    else acctsByStatus['prospect'].push(acct);
+    else acctsByStatus.prospect.push(acct);
   });
 
+  const suggested = accountsSuggestedActive([...STATE.accounts.values()], deliveries, normalizeCustomerName)
+    .filter(a => isAdmin || a.repId === currentRepId);
   const board = document.getElementById('kanban-board');
-  board.innerHTML = statuses.map(s => {
+  const review = suggested.length ? `<div class="review-box" id="active-review">
+      <strong>${suggested.length} account${suggested.length===1?'':'s'} have confirmed deliveries but are not Active.</strong>
+      Review and mark Active — nothing changes until you confirm.
+      <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;max-height:160px;overflow:auto">
+        ${suggested.map(a => `<label style="font-size:13px"><input type="checkbox" class="active-suggest" value="${a.id}" checked> ${esc(a.name)} · ${esc(stageLabel(a.status))}</label>`).join('')}
+      </div>
+      <button class="btn btn-red btn-sm" id="mark-active-btn" style="margin-top:8px">Mark selected Active</button>
+    </div>` : '';
+  board.innerHTML = review + statuses.map(s => {
     const items = acctsByStatus[s];
     return `<div class="kanban-col col-${s}" data-stage="${s}">
       <div class="kanban-col-header">${statusLabel[s]} <span class="col-meta">${items.length}</span></div>
@@ -2193,6 +2296,7 @@ function renderPipeline() {
   board.querySelectorAll('[data-nav-account]').forEach(el => {
     el.addEventListener('click', e => { e.stopPropagation(); navigate('account-detail', { id: el.dataset.navAccount }); });
   });
+  document.getElementById('mark-active-btn')?.addEventListener('click', markSuggestedActive);
 }
 
 function bindPipelineDragDrop() {
@@ -2213,7 +2317,7 @@ function bindPipelineDragDrop() {
       const accountId = e.dataTransfer.getData('text/plain');
       const targetStatus = col.dataset.stage;
       const acct = STATE.accounts.get(accountId);
-      if (!acct || acct.status === targetStatus) return;
+      if (!acct || canonicalStage(acct.status) === targetStatus) return;
       await saveAccount({ ...acct, status: targetStatus });
       renderPipeline();
     });
@@ -3018,7 +3122,7 @@ function openAccountModal(id = null) {
     document.getElementById('acct-phone').value = a.contactPhone||'';
     document.getElementById('acct-email').value = a.contactEmail||'';
     document.getElementById('acct-address').value = a.address||'';
-    document.getElementById('acct-status').value = a.status||'prospect';
+    document.getElementById('acct-status').value = canonicalStage(a.status||'prospect');
     document.getElementById('acct-followup').value = a.nextFollowUp||'';
   } else {
     document.getElementById('modal-account').querySelectorAll('input,select,textarea').forEach(el => { if (el.id !== 'acct-id') el.value = ''; });
@@ -3093,7 +3197,8 @@ async function saveAccount(data) {
   const existing = STATE.accounts.get(id);
   const entry = { action, id, name:data.name, segment:data.segment, contactName:data.contactName||'',
     contactTitle:data.contactTitle||'', contactPhone:data.contactPhone||'', contactEmail:data.contactEmail||'',
-    address:data.address||'', status:data.status, notes:data.notes||'', nextFollowUp:data.nextFollowUp||'',
+    address:data.address||'', status:data.status, notes: preserveAccountNotes(existing, data.notes), nextFollowUp:data.nextFollowUp||'',
+    lostReason: data.lostReason != null ? data.lostReason : (existing?.lostReason || ''),
     repId: action === 'create_account' ? currentRepId : (existing?.repId || currentRepId),
     timeStamp: new Date().toISOString() };
   await appendLog(LOG_PATH, entry);
@@ -3137,6 +3242,9 @@ async function saveTask(data) {
     accountId: data.accountId||'', description: data.description,
     dueDate: data.dueDate, priority: data.priority,
     done: isNew ? 'false' : (existing?.done || 'false'),
+    originalDueDate: isNew ? data.dueDate : (existing?.originalDueDate || existing?.dueDate || data.dueDate),
+    snoozeCount: isNew ? '0' : String(data.snoozeCount != null ? data.snoozeCount : (existing?.snoozeCount || '0')),
+    type: data.type || existing?.type || '',
     repId: isNew ? currentRepId : (existing?.repId || currentRepId),
     timeStamp: new Date().toISOString() };
   await appendLog(LOG_PATH, entry);
@@ -3147,16 +3255,23 @@ async function completeTask(id) {
   const task = STATE.tasks.get(id);
   if (!task) return;
   const entry = { ...task, action:'update_task', done: task.done === 'true' ? 'false' : 'true', timeStamp: new Date().toISOString() };
-  try { await appendLog(LOG_PATH, entry); } catch (_) {}
-  STATE.tasks.set(id, entry);
+  try {
+    await appendLog(LOG_PATH, entry);
+    STATE.tasks.set(id, entry);
+  } catch (e) {
+    toast('Could not save task: ' + e.message);
+    return;
+  }
   if (currentView === 'tasks') renderTasks();
   else if (currentView === 'account-detail') renderAccountDetail(currentAccountId);
+  else if (currentView === 'today') renderToday();
 }
 
 async function logComm(data) {
   const id = genId();
   const entry = { action:'log_comm', id, accountId:data.accountId, type:data.type,
-    date:data.date, summary:data.summary, repId:currentRepId, timeStamp: new Date().toISOString() };
+    date:data.date, summary:data.summary, outcome:data.outcome||'',
+    repId:currentRepId, timeStamp: new Date().toISOString() };
   await appendLog(LOG_PATH, entry);
   STATE.comms.push(entry);
 }
@@ -3187,6 +3302,21 @@ async function submitAccountForm() {
   const err = document.getElementById('acct-err');
   if (!name) { err.textContent = 'Business name is required.'; return; }
   if (!segment) { err.textContent = 'Segment is required.'; return; }
+  const editId = document.getElementById('acct-id').value || null;
+  const dups = findDuplicateAccounts([...STATE.accounts.values()], {
+    name, contactEmail: document.getElementById('acct-email').value.trim(),
+  }, editId);
+  const dupWarn = document.getElementById('acct-dup-warn');
+  if (dups.length && !editId) {
+    dupWarn.textContent = 'Possible duplicate: ' + dups.map(d => d.name).join(', ') + '. Save again to create anyway.';
+    if (dupWarn.dataset.confirmed !== '1') {
+      dupWarn.dataset.confirmed = '1';
+      return;
+    }
+  } else if (dupWarn) {
+    dupWarn.textContent = '';
+    dupWarn.dataset.confirmed = '';
+  }
   const btn = document.getElementById('acct-save-btn');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
@@ -3199,6 +3329,7 @@ async function submitAccountForm() {
       contactEmail: document.getElementById('acct-email').value.trim(),
       address: document.getElementById('acct-address').value.trim(),
       nextFollowUp: document.getElementById('acct-followup').value,
+      notes: editId ? (STATE.accounts.get(editId)?.notes) : '',
     });
     closeModal('modal-account');
     toast('Account saved.');
@@ -3470,8 +3601,14 @@ function bindAll() {
 
   // Account search/filters
   document.getElementById('acct-search').addEventListener('input', renderAccounts);
+  document.getElementById('acct-missing-filter')?.addEventListener('change', renderAccounts);
+  document.getElementById('today-refresh')?.addEventListener('click', async () => { await loadData(); renderToday(); });
   document.getElementById('acct-seg-filter').addEventListener('change', renderAccounts);
   document.getElementById('acct-status-filter').addEventListener('change', renderAccounts);
+  document.getElementById('bulk-task-btn')?.addEventListener('click', bulkAddTask);
+  document.getElementById('bulk-lost-btn')?.addEventListener('click', bulkCloseLost);
+  document.getElementById('bulk-stage')?.addEventListener('change', bulkSetStage);
+  document.getElementById('bulk-owner')?.addEventListener('change', bulkSetOwner);
   document.getElementById('acct-rep-filter').addEventListener('change', renderAccounts);
 
   // Account view toggle
@@ -3754,6 +3891,210 @@ async function init() {
   await Promise.all([loadStaffDirectory(), loadData()]);
   populateSegmentDropdowns();
   showApp();
+}
+
+function updateBulkBar() {
+  const bar = document.getElementById('acct-bulk-bar');
+  if (!bar) return;
+  bar.classList.toggle('show', selectedAccountIds.size > 0);
+  const count = document.getElementById('acct-bulk-count');
+  if (count) count.textContent = `${selectedAccountIds.size} selected`;
+  const stage = document.getElementById('bulk-stage');
+  if (stage && stage.options.length <= 1) {
+    SALES_STAGES.forEach(s => stage.add(new Option(s.label, s.id)));
+  }
+  const owner = document.getElementById('bulk-owner');
+  if (owner && owner.options.length <= 1) {
+    owner.add(new Option('Manager', 'admin'));
+    getReps().forEach(r => owner.add(new Option(r.label, r.id)));
+  }
+}
+
+async function bulkSetStage() {
+  const stage = document.getElementById('bulk-stage').value;
+  if (!stage || !selectedAccountIds.size) return;
+  let reason = '';
+  if (stage === 'lost') {
+    reason = prompt('Reason for Lost / Not now?') || '';
+    if (!reason) { document.getElementById('bulk-stage').value = ''; return; }
+  }
+  try {
+    for (const id of selectedAccountIds) {
+      const acct = STATE.accounts.get(id);
+      if (!acct) continue;
+      await saveAccount({ ...acct, status: stage, lostReason: reason, notes: acct.notes });
+    }
+    selectedAccountIds.clear();
+    toast('Stage updated.');
+    renderAccounts();
+  } catch (e) { toast('Bulk stage failed: ' + e.message); }
+  document.getElementById('bulk-stage').value = '';
+}
+
+async function bulkSetOwner() {
+  const owner = document.getElementById('bulk-owner').value;
+  if (!owner || !selectedAccountIds.size) return;
+  try {
+    for (const id of selectedAccountIds) await reassignAccount(id, owner);
+    selectedAccountIds.clear();
+    toast('Owner updated.');
+    renderAccounts();
+  } catch (e) { toast('Bulk owner failed: ' + e.message); }
+  document.getElementById('bulk-owner').value = '';
+}
+
+async function bulkAddTask() {
+  if (!selectedAccountIds.size) return;
+  const description = prompt('Task for selected accounts');
+  if (!description) return;
+  const dueDate = prompt('Due date (YYYY-MM-DD)', today()) || today();
+  try {
+    for (const id of selectedAccountIds) {
+      await saveTask({ accountId: id, description, dueDate, priority: 'medium' });
+    }
+    selectedAccountIds.clear();
+    toast('Tasks added.');
+    renderAccounts();
+  } catch (e) { toast('Could not add tasks: ' + e.message); }
+}
+
+async function bulkCloseLost() {
+  document.getElementById('bulk-stage').value = 'lost';
+  await bulkSetStage();
+}
+
+async function snoozeTask(id, preset) {
+  const task = STATE.tasks.get(id);
+  if (!task) return;
+  let picked = '';
+  if (preset === 'pick') {
+    picked = prompt('Snooze until (YYYY-MM-DD)', today()) || '';
+    if (!picked) return;
+  }
+  const dueDate = snoozeDueDate(today(), preset, picked);
+  try {
+    await saveTask({
+      ...task,
+      dueDate,
+      snoozeCount: String(snoozeCount(task) + 1),
+    });
+    toast('Task snoozed.');
+    if (currentView === 'today') renderToday();
+    else if (currentView === 'tasks') renderTasks();
+  } catch (e) { toast('Could not snooze: ' + e.message); }
+}
+
+async function quickLog(accountId, type) {
+  const note = prompt('Optional one-line note') || '';
+  const outcome = prompt('Optional outcome') || '';
+  const label = (QUICK_LOG_TYPES.find(t => t.id === type) || {}).label || type;
+  try {
+    await logComm({
+      accountId,
+      type,
+      date: today(),
+      summary: note || label,
+      outcome,
+    });
+    if (type === 'sample-drop') {
+      await logSample({
+        accountId, product: note || 'Sample drop', quantity: '', dateSent: today(), outcome: outcome || 'pending',
+      });
+    }
+    toast(label + ' logged.');
+    if (currentView === 'account-detail') renderAccountDetail(accountId);
+    else if (currentView === 'today') renderToday();
+    else if (currentView === 'samples') renderSamples();
+  } catch (e) { toast('Could not log: ' + e.message); }
+}
+
+async function markSuggestedActive() {
+  const ids = [...document.querySelectorAll('.active-suggest:checked')].map(el => el.value);
+  if (!ids.length) return;
+  try {
+    for (const id of ids) {
+      const acct = STATE.accounts.get(id);
+      if (acct) await saveAccount({ ...acct, status: 'active', notes: acct.notes });
+    }
+    toast('Marked Active.');
+    renderPipeline();
+  } catch (e) { toast('Could not mark Active: ' + e.message); }
+}
+
+function renderToday() {
+  const queue = todayQueue({
+    accounts: STATE.accounts,
+    tasks: STATE.tasks,
+    comms: STATE.comms,
+    today: today(),
+    repId: currentRepId,
+    isAdmin: currentRepId === 'admin',
+  });
+  const taskRow = (t, overdue) => {
+    const acct = STATE.accounts.get(t.accountId);
+    const orig = originalDueDate(t);
+    const snoozes = snoozeCount(t);
+    return `<div class="today-task">
+      <div style="flex:1;min-width:180px">
+        <div style="font-weight:700">${esc(t.description)}</div>
+        <div style="font-size:12px;color:var(--gray-3)">${acct ? esc(acct.name) : 'No account'} · due ${fmtDate(t.dueDate)}${orig && orig !== t.dueDate ? ` · original ${fmtDate(orig)}` : ''}${snoozes ? ` · snoozed ${snoozes}×` : ''}</div>
+      </div>
+      <div class="today-actions">
+        <button class="btn btn-outline btn-sm" data-today-done="${t.id}">Done</button>
+        <button class="btn btn-outline btn-sm" data-snooze="${t.id}" data-preset="1d">+1 day</button>
+        <button class="btn btn-outline btn-sm" data-snooze="${t.id}" data-preset="3d">+3 days</button>
+        <button class="btn btn-outline btn-sm" data-snooze="${t.id}" data-preset="1w">+1 week</button>
+        <button class="btn btn-outline btn-sm" data-snooze="${t.id}" data-preset="pick">Pick date</button>
+        ${t.accountId ? `<button class="btn btn-outline btn-sm" data-today-log="${t.accountId}">Log touch</button>` : ''}
+      </div>
+    </div>`;
+  };
+  document.getElementById('today-content').innerHTML = `
+    <div class="stat-grid">
+      <div class="stat-card"><div class="stat-card-label">Overdue</div><div class="stat-card-value ${queue.counts.overdue?'red':''}">${queue.counts.overdue}</div></div>
+      <div class="stat-card"><div class="stat-card-label">Due today</div><div class="stat-card-value">${queue.counts.dueToday}</div></div>
+      <div class="stat-card"><div class="stat-card-label">Stale prospects</div><div class="stat-card-value ${queue.counts.stale?'amber':''}">${queue.counts.stale}</div></div>
+    </div>
+    <div class="card"><div class="card-header">Overdue</div><div class="card-body" style="padding:8px 20px">
+      ${queue.overdue.length ? queue.overdue.map(t => taskRow(t, true)).join('') : '<div class="empty">No overdue tasks.</div>'}
+    </div></div>
+    <div class="card"><div class="card-header">Due today</div><div class="card-body" style="padding:8px 20px">
+      ${queue.dueToday.length ? queue.dueToday.map(t => taskRow(t, false)).join('') : '<div class="empty">Nothing due today.</div>'}
+    </div></div>
+    <div class="card"><div class="card-header">Stale prospects <span style="font-weight:500;color:var(--gray-3)">(no comm in 14+ days, or no open task)</span></div>
+      <div class="card-body" style="padding:8px 20px">
+      ${queue.stale.length ? queue.stale.map(a => `<div class="stale-row">
+        <div style="flex:1;font-weight:700;cursor:pointer" data-nav-account="${a.id}">${esc(a.name)}</div>
+        ${statusBadge(a.status)}
+        <button class="btn btn-outline btn-sm" data-today-log="${a.id}">Log touch</button>
+        <button class="btn btn-outline btn-sm" data-today-task="${a.id}">Add task</button>
+      </div>`).join('') : '<div class="empty">No stale prospects.</div>'}
+    </div></div>`;
+  document.querySelectorAll('[data-today-done]').forEach(btn => btn.addEventListener('click', () => completeTask(btn.dataset.todayDone)));
+  document.querySelectorAll('[data-snooze]').forEach(btn => btn.addEventListener('click', () => snoozeTask(btn.dataset.snooze, btn.dataset.preset)));
+  document.querySelectorAll('[data-today-log]').forEach(btn => btn.addEventListener('click', () => openCommModal(btn.dataset.todayLog)));
+  document.querySelectorAll('[data-today-task]').forEach(btn => btn.addEventListener('click', () => openTaskModal(btn.dataset.todayTask)));
+  document.querySelectorAll('[data-nav-account]').forEach(el => el.addEventListener('click', () => navigate('account-detail', { id: el.dataset.navAccount })));
+}
+
+function renderSamples() {
+  const board = sampleBoard({
+    accounts: STATE.accounts, tasks: STATE.tasks, samples: STATE.samples, comms: STATE.comms,
+  });
+  const col = (title, rows) => `<div class="kanban-col"><div class="kanban-col-header">${title} <span class="col-meta">${rows.length}</span></div>
+    <div class="kanban-body">${rows.map(r => `<div class="sample-card" data-nav-account="${r.accountId||''}">
+      <div style="font-weight:700">${esc(r.accountName)}</div>
+      <div style="font-size:12px;color:var(--gray-3)">${esc(r.label)} ${r.date ? '· '+fmtDate(r.date) : ''}</div>
+    </div>`).join('') || '<div class="empty">None</div>'}</div></div>`;
+  document.getElementById('samples-content').innerHTML = `<div class="kanban">
+    ${col('Requested', board.requested)}
+    ${col('Sent', board.sent)}
+    ${col('Delivered', board.delivered)}
+    ${col('Feedback', board.feedback)}
+  </div>`;
+  document.querySelectorAll('#samples-content [data-nav-account]').forEach(el => {
+    if (el.dataset.navAccount) el.addEventListener('click', () => navigate('account-detail', { id: el.dataset.navAccount }));
+  });
 }
 
 init();
