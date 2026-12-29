@@ -1,13 +1,19 @@
-// Emery's CRM rows may use her legacy numeric id or her current staff id.
-// Resolve both from the staff directory by email, and treat them as one person.
+// Emery's CRM rows may use his legacy numeric id or his current staff id.
+// Resolve both from the staff directory, and treat them as one person.
+// Live directory rows have no email, so fall back to an exact name match.
 
 export const EMERY_EMAIL = 'emery@dangerouspretzel.com';
+export const EMERY_NAME = 'Emery Gray';
 export const EMERY_LEGACY_REP_ID = '4569';
 
 function rowEmail(row) {
   return String((row && (row.email || row.contactEmail || row.mail)) || '')
     .trim()
     .toLowerCase();
+}
+
+function rowName(row) {
+  return String((row && row.name) || '').trim().toLowerCase();
 }
 
 function rowIds(row) {
@@ -29,20 +35,46 @@ export function staffRows(logs) {
   return nested.find((value) => Array.isArray(value)) || [];
 }
 
+export function latestStaffRows(logs) {
+  const byCode = new Map();
+  staffRows(logs).forEach((row) => {
+    if (!row || !row.code) return;
+    const code = String(row.code);
+    if (row.action === 'delete_staff') {
+      byCode.delete(code);
+      return;
+    }
+    if (row.action && row.action !== 'set_staff') return;
+    byCode.set(code, row);
+  });
+  return [...byCode.values()];
+}
+
+function findStaffRow(logs, { email = '', name = '' } = {}) {
+  const rows = latestStaffRows(logs);
+  const wantEmail = String(email || '').trim().toLowerCase();
+  if (wantEmail) {
+    const byEmail = rows.find((row) => rowEmail(row) === wantEmail);
+    if (byEmail) return byEmail;
+  }
+  const wantName = String(name || '').trim().toLowerCase();
+  if (!wantName) return null;
+  return rows.find((row) => rowName(row) === wantName) || null;
+}
+
 export function resolveRepIds(logs, {
   email = EMERY_EMAIL,
+  name = EMERY_NAME,
   fallbackIds = [EMERY_LEGACY_REP_ID],
 } = {}) {
-  const want = String(email || '').trim().toLowerCase();
   const ids = new Set();
-  staffRows(logs).forEach((row) => {
-    if (!row || row.action === 'delete_staff') return;
-    if (rowEmail(row) !== want) return;
-    rowIds(row).forEach((id) => ids.add(id));
-  });
+  const row = findStaffRow(logs, { email, name });
+  if (row) rowIds(row).forEach((id) => ids.add(id));
   // Legacy CRM rows were written with the old numeric id even after the
   // directory moved that person to an sr_ staff id.
-  if (want === EMERY_EMAIL) ids.add(EMERY_LEGACY_REP_ID);
+  if (row || String(email || '').trim().toLowerCase() === EMERY_EMAIL) {
+    ids.add(EMERY_LEGACY_REP_ID);
+  }
   (fallbackIds || []).forEach((id) => {
     if (id) ids.add(String(id));
   });
@@ -57,17 +89,14 @@ export function repIdMatches(repId, repIds) {
 
 export function aliasIdsFor(repId, logs, { name = '' } = {}) {
   const ids = new Set([String(repId || '')].filter(Boolean));
-  const rows = staffRows(logs);
+  const rows = latestStaffRows(logs);
   const wantName = String(name || '').trim().toLowerCase();
-  const mine = rows.find((row) => row && (
-    rowIds(row).includes(String(repId))
-    || (wantName && String(row.name || '').trim().toLowerCase() === wantName)
-  ));
+  const mine = rows.find((row) => rowIds(row).includes(String(repId)))
+    || (wantName ? rows.find((row) => rowName(row) === wantName) : null);
   if (mine) {
     rowIds(mine).forEach((id) => ids.add(id));
-    if (rowEmail(mine) === EMERY_EMAIL) {
-      resolveRepIds(rows).forEach((id) => ids.add(id));
-    }
+    const emery = rowEmail(mine) === EMERY_EMAIL || rowName(mine) === EMERY_NAME.toLowerCase();
+    if (emery) resolveRepIds(rows).forEach((id) => ids.add(id));
   }
   if (String(repId) === EMERY_LEGACY_REP_ID || ids.has(EMERY_LEGACY_REP_ID)) {
     resolveRepIds(rows).forEach((id) => ids.add(id));

@@ -230,4 +230,42 @@ describe('crm digests', () => {
     assert.equal(digest.top.length, 1);
     assert.equal(digest.top[0].name, 'Hopkins Brewing');
   });
+
+  it('falls back to the latest Emery Gray staff row when the directory has no email', () => {
+    const staff = [
+      {
+        action: 'set_staff',
+        code: 'sr_old',
+        name: 'Emery Gray',
+        isManager: 'false',
+        links: 'sales-crm',
+      },
+      {
+        action: 'set_staff',
+        code: 'sr_08caac7f3fb0bfa6a43a',
+        name: 'Emery Gray',
+        isManager: 'false',
+        links: 'sales-crm',
+      },
+      { action: 'delete_staff', code: 'sr_old' },
+    ];
+    const ids = resolveRepIds(staff);
+    assert.ok(ids.includes('4569'));
+    assert.ok(ids.includes('sr_08caac7f3fb0bfa6a43a'));
+    assert.equal(ids.includes('sr_old'), false);
+    const digest = buildEmeryDigest({
+      logs: [{
+        action: 'create_account',
+        id: 'brew',
+        name: 'Hopkins Brewing',
+        status: 'prospect',
+        address: 'Salt Lake City, UT 84101',
+        repId: 'sr_08caac7f3fb0bfa6a43a',
+      }],
+      plannerLogs: [],
+      today: '2026-12-29',
+      repIds: ids,
+    });
+    assert.equal(digest.top.length, 1);
+  });
 });
