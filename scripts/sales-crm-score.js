@@ -61,9 +61,12 @@ const LOCAL_CITIES = [
   'cottonwood', 'taylorsville', 'kearns', 'magna', 'tooele', 'park city',
 ];
 
+const SKI_SIGNAL = /\b(ski|mountain|snow|lift|snowbird|alta|brighton|solitude|deer valley|park city mountain|snowbasin|sundance)\b/i;
+const HOTEL_OR_CONVENTION = /\b(hotel|convention|resort)\b/i;
+
 const VENUE_KEYWORDS = [
   ['arena', /\b(arena|stadium|delta center|vivint|ballpark|ball park)\b/i],
-  ['ski', /\b(ski|resort|snowbird|alta|brighton|solitude|deer valley|park city mountain)\b/i],
+  ['ski', SKI_SIGNAL],
   ['university', /\b(university|college|campus|byu|uvu|weber state|utah state)\b/i],
   ['theater', /\b(theater|theatre|cinema|megaplex|cinemark)\b/i],
   ['bowling', /\b(bowl|bowling|fat cats|entertainment)\b/i],
@@ -79,6 +82,14 @@ const VENUE_KEYWORDS = [
 
 export function guessVenueType(name) {
   const text = String(name || '');
+  // "Resort" alone is not a ski signal. Hotel and convention resorts stay
+  // out of ski unless the name also has a ski signal. There is no separate
+  // hotel or convention venue type, so those names fall through.
+  if (HOTEL_OR_CONVENTION.test(text) && !SKI_SIGNAL.test(text)) {
+    const rest = VENUE_KEYWORDS.filter(([id]) => id !== 'ski');
+    const hit = rest.find(([, re]) => re.test(text));
+    return hit ? hit[0] : 'other';
+  }
   const hit = VENUE_KEYWORDS.find(([, re]) => re.test(text));
   return hit ? hit[0] : 'other';
 }
