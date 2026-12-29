@@ -97,6 +97,12 @@ body{font-family:'Manrope',system-ui,sans-serif;font-size:14px;color:var(--text)
 .badge-company-card{background:#f1f5f9;color:#475569}
 .badge-call{background:#f3e8ff;color:#6b21a8}
 .badge-email{background:#dbeafe;color:#1d4ed8}
+.badge-auto{background:#e0e7ff;color:#3730a3}
+.badge-in{background:#dcfce7;color:#166534}
+.badge-out{background:#ffedd5;color:#9a3412}
+.comm-subject{font-weight:700;font-size:13px;margin-bottom:2px}
+.comm-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:4px}
+.comm-gmail{font-size:12px;font-weight:600}
 .badge-in-person,.badge-in_person{background:#d1fae5;color:#065f46}
 .badge-text{background:#fef9c3;color:#854d0e}
 
@@ -888,6 +894,9 @@ textarea{resize:vertical;min-height:70px}
 <script type="module">
 import { fetchLog, appendLog } from '../../scripts/sheet-logger.js?v=2026-12-09-pin-length';
 import {
+  isAutoComm, commDirectionLabel, commHeadline, commDetail, gmailThreadUrl,
+} from '../../scripts/crm-comm-display.js';
+import {
   requireAccess, resolveStaffDirectory, clearSessionUnlock,
   STAFF_LOG_PATH, HUB_URL,
 } from '../../scripts/staff-access.js?v=2026-12-09-pin-length';
@@ -906,7 +915,7 @@ const PRICING_LOG_PATH = '/dangpretz/commissions-config';
 const DELIVERY_LOG_PATH = '/dangpretz/delivery-planner';
 // Bump on every release — shown on the sidebar and Settings → About so a stale
 // browser-cached copy of this page is easy to spot.
-const CRM_VERSION = 'v1.10';
+const CRM_VERSION = 'v1.11';
 document.querySelectorAll('.crm-version').forEach(el => { el.textContent = CRM_VERSION; });
 const RISK_KEY = 'crm-risk-days';
 const REP_COLORS = [
@@ -1279,6 +1288,8 @@ function applyLogs(logs) {
 
 async function loadData() {
   try {
+    // fetchLog sends X-Staff-Token from the hub session. sales-crm GET is
+    // meant to require that token once dpc-log enforces read auth.
     const [logs, cfgLogs, dpLogs] = await Promise.all([
       fetchLog(LOG_PATH),
       fetchLog(PRICING_LOG_PATH).catch(() => []),
@@ -1462,11 +1473,13 @@ function renderDashboard() {
           <div class="card-body" style="padding:8px 20px">
             ${recentComms.length ? `<div class="activity-list">${recentComms.map(c => {
               const acct = STATE.accounts.get(c.accountId);
+              const gmailUrl = gmailThreadUrl(c);
               return `<div class="activity-item">
                 <div class="activity-icon">${typeEmoji[c.type]||'💬'}</div>
                 <div class="activity-body">
                   <div class="activity-account">${esc(acct?.name||'Unknown')}</div>
-                  <div class="activity-sub">${esc(c.summary)}</div>
+                  <div class="activity-sub">${esc(commHeadline(c) || c.summary)}</div>
+                  ${isAutoComm(c) ? `<div class="comm-meta">${badge('auto','auto')}${commDirectionLabel(c) ? badge(commDirectionLabel(c), c.direction) : ''}${gmailUrl ? `<a class="comm-gmail" href="${esc(gmailUrl)}" target="_blank" rel="noopener">Gmail</a>` : ''}</div>` : ''}
                 </div>
                 <div class="activity-date">${fmtDate(c.date)}</div>
               </div>`;
@@ -2021,15 +2034,26 @@ function renderDetailTab(tab, id, a, m, deal) {
       <div style="display:flex;justify-content:flex-end;margin-bottom:16px">
         <button class="btn btn-red btn-sm" data-log-comm="${id}">Log Communication</button>
       </div>
-      ${comms.length ? comms.map(c => `
+      ${comms.length ? comms.map(c => {
+        const gmailUrl = gmailThreadUrl(c);
+        const headline = commHeadline(c);
+        const detail = commDetail(c);
+        return `
         <div class="comm-row">
           <div class="comm-type">${badge(capitalize(c.type),'badge-'+c.type)}</div>
           <div class="comm-body" style="flex:1">
             <div class="comm-date">${fmtDate(c.date)}</div>
-            <div class="comm-summary">${esc(c.summary)}</div>
+            ${isAutoComm(c) || c.direction || c.subject ? `<div class="comm-meta">
+              ${isAutoComm(c) ? badge('auto','auto') : ''}
+              ${commDirectionLabel(c) ? badge(commDirectionLabel(c), c.direction) : ''}
+              ${gmailUrl ? `<a class="comm-gmail" href="${esc(gmailUrl)}" target="_blank" rel="noopener">Open in Gmail</a>` : ''}
+            </div>` : ''}
+            ${c.subject ? `<div class="comm-subject">${esc(c.subject)}</div>` : ''}
+            <div class="comm-summary">${esc(c.subject ? (detail !== headline ? detail : (c.snippet || '')) : (c.summary || ''))}</div>
           </div>
           <div style="font-size:18px;flex-shrink:0">${typeEmoji[c.type]||'💬'}</div>
-        </div>`).join('') : '<div class="empty"><div class="empty-icon">💬</div>No communications logged yet.</div>'}`;
+        </div>`;
+      }).join('') : '<div class="empty"><div class="empty-icon">💬</div>No communications logged yet.</div>'}`;
   }
   if (tab === 'orders') {
     const orders = ordersForAccount(id).sort((a,b) => b.date.localeCompare(a.date));
