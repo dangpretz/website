@@ -20,6 +20,7 @@ import {
   cheeseDoughFreezeSubLines,
   cheeseDoughMakeHeadline,
   cheeseDoughPackHeadline,
+  cheeseDoughViewPlan,
   formatCheeseDoughLine,
   formatCheeseFreezeLine,
   splitCheeseCovers,
@@ -314,12 +315,76 @@ describe('12/29 snapshot replay', () => {
 describe('production page uses the dough cheese card', () => {
   it('wires the make / pack / freeze card and keeps BUFFER off the pack bar', () => {
     const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
-    assert.match(html, /cheese-dough-card\.js\?v=2026-12-29-cheese-card-2/);
+    assert.match(html, /cheese-dough-card\.js\?v=2026-12-29-cheese-card-3/);
     assert.match(html, /cheeseDoughMakeHeadline/);
     assert.match(html, /cheeseDoughPackHeadline/);
     assert.match(html, /cheeseDoughFreezeHeadline/);
+    assert.match(html, /cheeseDoughViewPlan/);
     assert.match(html, /formatCheeseFreezeLine/);
     assert.match(html, /splitCheeseCovers/);
     assert.match(html, /Hacer hoy:|cheeseDoughMakeHeadline\(plan, lang\)/);
+    assert.match(html, /userRole === 'dips' \|\| userRole === 'foh'/);
+    assert.match(html, /deliveries: allDeliveries/);
+    assert.match(html, /productionLogs,/);
+  });
+});
+
+describe('live page log shape', () => {
+  const fixture = JSON.parse(readFileSync(
+    new URL('./fixtures/count-2026-12-29-snapshot.json', import.meta.url),
+    'utf8',
+  ));
+
+  function livePageInputs(extraDeliveryLogs = []) {
+    const prod = resolveProductionLogs(fixture.productionLogs);
+    const deliveryLogs = [...fixture.deliveryLogs, ...extraDeliveryLogs];
+    const allDeliveries = resolveDeliveries(deliveryLogs, {
+      shapeOnlyEnabled: true,
+      skuConfig: prod.skuConfig,
+    });
+    return {
+      productionLogs: fixture.productionLogs,
+      deliveries: allDeliveries,
+      skuAliases: prod.skuAliases,
+    };
+  }
+
+  it('keeps usable cups when stale pre-count cheese orders are still scheduled', () => {
+    const stale = {
+      action: 'create',
+      deliveryId: 'stale-christkindl-cheese',
+      customer: 'Christkindlmarket SLC',
+      date: '2026-12-02',
+      type: 'delivery',
+      status: 'scheduled',
+      lineItems: JSON.stringify([{ sku: CHEESE, quantity: 1648 }]),
+      timeStamp: '2026-11-01T12:00:00.000Z',
+    };
+    const inputs = livePageInputs([stale]);
+    const plan = cheeseDoughCardPlan({ ...inputs, today: '2026-12-29' });
+    assert.equal(plan.stock.countDate, '2026-12-21');
+    assert.equal(plan.stock.fields.onHand, 100);
+    assert.equal(plan.usableOnHand, 330);
+    assert.equal(plan.batches, 1);
+    assert.equal(plan.packCups, 230);
+    assert.equal(plan.freezeCups, 250);
+    assert.equal(plan.roundingExtra, 100);
+    assert.match(cheeseDoughMakeHeadline(plan, 'es'), /Hacer hoy: 1 tanda de salsa de queso/);
+    assert.equal(cheeseDoughFreezeHeadline(plan, 'es'), 'Congelar: 250 vasos / Freeze: 250 cups');
+  });
+
+  it('does not schedule the same cheese batch on 12/29 and 12/30', () => {
+    const inputs = livePageInputs();
+    const todayPlan = cheeseDoughViewPlan({
+      ...inputs, today: '2026-12-29', viewDate: '2026-12-29',
+    });
+    const tomorrowPlan = cheeseDoughViewPlan({
+      ...inputs, today: '2026-12-29', viewDate: '2026-12-30',
+    });
+    assert.equal(todayPlan.batches, 1);
+    assert.equal(todayPlan.packCups, 230);
+    assert.equal(todayPlan.freezeCups, 250);
+    assert.equal(tomorrowPlan.batches, 0);
+    assert.equal(tomorrowPlan.nothingToMake, true);
   });
 });
