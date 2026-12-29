@@ -1425,8 +1425,20 @@
     .pack-customer {
       margin-top: 4px; font: 600 14px/1.35 'Manrope', sans-serif; color: #333;
     }
+    .pack-customer.overdue { color: var(--red); font-weight: 800; }
+    .freeze-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      margin-top: 8px; font: 800 14px/1.3 'Manrope', sans-serif; color: #163a5a;
+    }
+    .freeze-customer {
+      margin-top: 4px; font: 600 14px/1.35 'Manrope', sans-serif; color: #163a5a;
+    }
+    .cheese-make-line {
+      font: 800 22px/1.2 'Manrope', sans-serif; color: var(--dark); margin-top: 4px;
+    }
     .wcard .pack-bar { margin-top: 6px; }
     .wcard .pack-customer { color: var(--gray-4); }
+    .wcard .pack-customer.overdue { color: var(--red); }
     .goal-bar { height: 12px; background: #eee; border-radius: 8px; margin: 8px 0 12px; overflow: hidden; }
     .goal-bar > span { display: block; height: 100%; background: var(--red); }
     .n-step { display: flex; align-items: center; gap: 8px; }
@@ -1699,11 +1711,17 @@
     CLOSED_DAY_PRODUCTION,
     closedDayPlanForOrder, openProductionDates, isClosedDay, isBufferName,
     isChristkindlCustomer, relocateClosedMakeDay,
-  } from '../../scripts/inventory.js?v=2026-12-29-count-load';
+  } from '../../scripts/inventory.js?v=2026-12-29-cheese-card';
   import {
     cheeseDipLabel, cheesePackPills, cheesePackTotals, formatCheeseCustomerPackLine,
     formatCheeseOrderLine, formatCheesePackWeekSuffix, mergeCheeseCovers,
-  } from '../../scripts/cheese-pack.js?v=2026-12-22-cheese-pack';
+    isCheeseBufferCover,
+  } from '../../scripts/cheese-pack.js?v=2026-12-29-cheese-card';
+  import {
+    cheeseCoverOverdue, cheeseDoughCardPlan, cheeseDoughFreezeHeadline,
+    cheeseDoughMakeHeadline, cheeseDoughPackHeadline, formatCheeseDoughLine,
+    formatCheeseFreezeLine, formatCheeseWeekFreezeSuffix, splitCheeseCovers,
+  } from '../../scripts/cheese-dough-card.js?v=2026-12-29-cheese-card';
   import {
     doughDiscardLogRow,
     oldDoughActionsForDate,
@@ -4312,7 +4330,8 @@
   }
 
   function renderCheesePackBar(covers) {
-    const pills = cheesePackPills(cheesePackTotals(covers), appLang);
+    const packCovers = splitCheeseCovers(covers).pack;
+    const pills = cheesePackPills(cheesePackTotals(packCovers), appLang);
     if (!pills.summary) return '';
     const bulk = pills.bulk
       ? `<span class="pack-pill pack-pill-bulk">${esc(pills.bulk)}</span>`
@@ -4327,37 +4346,89 @@
     </div>`;
   }
 
+  function renderCheeseFreezeBar(covers) {
+    const freezeCovers = splitCheeseCovers(covers).freeze;
+    if (!freezeCovers.length) return '';
+    const cups = cheesePackTotals(freezeCovers);
+    const total = (cups.cups || 0) + (cups.bulkBags || 0) * 25;
+    const label = appLang === 'es'
+      ? `CONGELAR: ${total} vasos de reserva`
+      : `FREEZE: ${total} buffer cups`;
+    return `<div class="freeze-bar" aria-label="${esc(label)}">
+      <span class="pack-bar-label">${esc(label)}</span>
+    </div>`;
+  }
+
   function renderCheesePackCustomers(covers) {
-    if (!covers || !covers.length) return '';
-    return covers.map((c) => `<p class="pack-customer">${esc(formatCheeseCustomerPackLine(c, appLang))}</p>`).join('');
+    const todayStr = toDateStr(new Date());
+    const packCovers = splitCheeseCovers(covers).pack;
+    if (!packCovers.length) return '';
+    return packCovers.map((c) => {
+      const overdue = cheeseCoverOverdue([c], todayStr);
+      const cls = overdue ? 'pack-customer overdue' : 'pack-customer';
+      const tag = overdue ? (appLang === 'es' ? ' · atrasado / overdue' : ' · overdue / atrasado') : '';
+      return `<p class="${cls}">${esc(formatCheeseCustomerPackLine(c, appLang))}${esc(tag)}</p>`;
+    }).join('');
+  }
+
+  function renderCheeseFreezeCustomers(covers) {
+    const freezeCovers = splitCheeseCovers(covers).freeze;
+    if (!freezeCovers.length) return '';
+    return freezeCovers.map((c) => `<p class="freeze-customer">${esc(formatCheeseFreezeLine(c, appLang))}</p>`).join('');
+  }
+
+  function cheeseDoughPlan(dateStr) {
+    return cheeseDoughCardPlan({
+      productionLogs,
+      deliveries: allDeliveries,
+      skuAliases,
+      today: dateStr,
+    });
   }
 
   function cheeseGoal(dateStr) {
-    const report = getInventoryReportLocal();
-    const planned = planDipSchedule(CHEESE_KEY, dateStr, report);
-    if (!planned) return null;
-    const dayBatches = planned.planSched.batches.filter((b) => b.date === dateStr);
-    const dayCount = dayBatches.length;
-    const made = Math.max(0, Math.round(planned.todayMadeBatches));
-    const total = dayCount > 0 ? dayCount : made;
-    if (total <= 0 && made <= 0) return null;
+    const plan = cheeseDoughPlan(dateStr);
+    const planned = planDipSchedule(CHEESE_KEY, dateStr, getInventoryReportLocal());
+    const made = planned ? Math.max(0, Math.round(planned.todayMadeBatches)) : 0;
+    const total = plan.batches > 0 ? plan.batches : made;
+    if (total <= 0 && made <= 0 && plan.packCups <= 0 && plan.freezeCups <= 0) return null;
     return {
       made,
       total: Math.max(total, made),
-      covers: mergeCheeseCovers(dayBatches),
+      plan,
     };
   }
 
   function renderCheeseStaffRow(dateStr) {
     const goal = cheeseGoal(dateStr);
     if (!goal) return '';
-    const packHtml = `${renderCheesePackBar(goal.covers)}${renderCheesePackCustomers(goal.covers)}`;
+    const { plan } = goal;
+    const lang = appLang === 'en' ? 'en' : 'es';
+    const packLines = plan.packLines.map((line) => {
+      const cls = line.overdue ? 'pack-customer overdue' : 'pack-customer';
+      return `<p class="${cls}">${esc(formatCheeseDoughLine(line, lang))}</p>`;
+    }).join('');
+    const freezeLines = plan.freezeLines.map((line) => (
+      `<p class="freeze-customer">${esc(formatCheeseFreezeLine(line, lang))}</p>`
+    )).join('');
+    const extraHtml = `
+      <p class="cheese-make-line">${esc(cheeseDoughMakeHeadline(plan, lang))}</p>
+      <p class="goal-sub">${esc(cheeseDoughPackHeadline(plan, lang))}</p>
+      ${packLines}
+      <p class="goal-sub">${esc(cheeseDoughFreezeHeadline(plan, lang))}</p>
+      ${freezeLines}`;
+    if (plan.batches <= 0 && goal.made <= 0) {
+      return `<article class="sku-card" data-sku-card="${esc(CHEESE_KEY)}">
+        <p class="sku-name">${esc(tx('Salsa de queso', 'Cheese dip'))}</p>
+        ${extraHtml}
+      </article>`;
+    }
     return renderBatchGoal({
       sku: CHEESE_KEY,
       name: tx('Salsa de queso', 'Cheese dip'),
       made: goal.made,
       total: goal.total,
-      extraHtml: packHtml,
+      extraHtml,
       register: `data-register-dip data-sku="${esc(CHEESE_KEY)}"`,
       undo: `data-dip-step data-sku="${esc(CHEESE_KEY)}" data-size="single" data-delta="-1"`,
     });
@@ -5351,7 +5422,7 @@
     const realToday = toDateStr(new Date());
     const tomorrow = toDateStr(addDays(parseDate(realToday), 1));
     return covers.map((c) => {
-      const label = esc(formatCheeseOrderLine(c, appLang));
+      const label = esc(isCheeseBufferCover(c) ? formatCheeseFreezeLine(c, appLang) : formatCheeseOrderLine(c, appLang));
       const deferred = dipDeferTo(deferrals, dipSku, { date: c.deliveryDate, deliveryId: c.deliveryId });
       // Only from today's card, and never onto the ship date. Wednesday's
       // cheese (made Monday) can move to Tuesday; Tuesday's deliveries cannot.
@@ -5460,18 +5531,28 @@
     let onTime = 0;
     let overdue = 0;
     let madeOnly = 0;
-    let cheeseOnTimePack = { cups: 0, bulkBags: 0 };
-    let cheeseOverduePack = { cups: 0, bulkBags: 0 };
+    let cheeseOnTimePack = { cups: 0, bulkBags: 0, freezeCups: 0 };
+    let cheeseOverduePack = { cups: 0, bulkBags: 0, freezeCups: 0 };
     Object.keys(DIP_CONFIG).forEach((dipSku) => {
       const planned = planDipSchedule(dipSku, dateStr, report);
       if (!planned) return;
       const dayBatches = planned.planSched.batches.filter((b) => b.date === dateStr);
       if (dayBatches.length) {
-        if (dayBatches.some((b) => b.overdue)) overdue += dayBatches.length;
+        const cheeseCovers = dipSku === CHEESE_KEY ? mergeCheeseCovers(dayBatches) : [];
+        const cheeseOverdue = dipSku === CHEESE_KEY
+          ? cheeseCoverOverdue(splitCheeseCovers(cheeseCovers).pack, dateStr)
+          : dayBatches.some((b) => b.overdue);
+        if (cheeseOverdue) overdue += dayBatches.length;
         else onTime += dayBatches.length;
         if (dipSku === CHEESE_KEY) {
-          const pack = cheesePackTotals(mergeCheeseCovers(dayBatches));
-          if (dayBatches.some((b) => b.overdue)) cheeseOverduePack = pack;
+          const covers = mergeCheeseCovers(dayBatches);
+          const split = splitCheeseCovers(covers);
+          const pack = cheesePackTotals(split.pack);
+          const freezeCups = cheesePackTotals(split.freeze).cups
+            + cheesePackTotals(split.freeze).bulkBags * 25;
+          pack.freezeCups = freezeCups;
+          const customerOverdue = cheeseCoverOverdue(split.pack, dateStr);
+          if (customerOverdue) cheeseOverduePack = pack;
           else cheeseOnTimePack = pack;
         }
       } else if (planned.todayMadeUnits > 0.01) {
@@ -5485,6 +5566,7 @@
     return {
       cups: (Number(a && a.cups) || 0) + (Number(b && b.cups) || 0),
       bulkBags: (Number(a && a.bulkBags) || 0) + (Number(b && b.bulkBags) || 0),
+      freezeCups: (Number(a && a.freezeCups) || 0) + (Number(b && b.freezeCups) || 0),
     };
   }
 
@@ -5514,7 +5596,7 @@
       const t = tallies[ds];
       let batches = t.onTime + t.madeOnly;
       let overdue = false;
-      let pack = t.cheeseOnTimePack || { cups: 0, bulkBags: 0 };
+      let pack = t.cheeseOnTimePack || { cups: 0, bulkBags: 0, freezeCups: 0 };
       const keepOverdueHere = stillOpen || ds !== anchorDate;
       if (keepOverdueHere) {
         batches += t.overdue;
@@ -5530,6 +5612,7 @@
       if (batches > 0) {
         byDate[ds] = {
           batches, overdue, made: madeOn(ds), cups: pack.cups, bulkBags: pack.bulkBags,
+          freezeCups: pack.freezeCups || 0,
         };
       }
     });
@@ -5594,21 +5677,26 @@
       const coversList = todayBatch.covers.length > 0
         ? todayBatch.covers.map((c) => esc(
           dipSku === CHEESE_KEY
-            ? formatCheeseOrderLine(c, appLang)
+            ? (isCheeseBufferCover(c) ? formatCheeseFreezeLine(c, appLang) : formatCheeseOrderLine(c, appLang))
             : `${c.customer} (${c.qty}p ${appLang === 'es' ? 'para' : 'for'} ${c.deliveryDate})`,
         )).join(', ')
         : (todayBatch.madeOnly
           ? (appLang === 'es' ? 'Tanda extra hecha hoy' : 'Extra batch made today')
           : (appLang === 'es' ? 'sólo FOH (mostrador)' : 'FOH walk-in only'));
       const cheeseOrders = dipSku === CHEESE_KEY ? renderCheeseOrderRows(dipSku, dateStr, todayBatch.covers) : '';
-      const cheesePackBar = dipSku === CHEESE_KEY ? renderCheesePackBar(todayBatch.covers) : '';
+      const cheesePackBar = dipSku === CHEESE_KEY
+        ? `${renderCheesePackBar(todayBatch.covers)}${renderCheeseFreezeBar(todayBatch.covers)}${renderCheeseFreezeCustomers(todayBatch.covers)}`
+        : '';
       const dipLabel = dipSku === CHEESE_KEY ? cheeseDipLabel(appLang) : cfg.label;
-      const overdueTag = todayBatch.overdue
+      const cheeseOverdue = dipSku === CHEESE_KEY
+        ? cheeseCoverOverdue(splitCheeseCovers(todayBatch.covers).pack, dateStr)
+        : todayBatch.overdue;
+      const overdueTag = cheeseOverdue
         ? `<span class="wcard-pill overdue">🚨 ${appLang === 'es' ? 'Atrasado' : 'Overdue'}</span>`
         : '';
       const statusPill = isDone
         ? `<span class="wcard-pill done">✅ ${appLang === 'es' ? 'Hecho' : 'Done'}</span>`
-        : (todayBatch.overdue ? overdueTag : `<span class="wcard-pill pending">⏳ ${appLang === 'es' ? 'Pendiente' : 'Pending'}</span>`);
+        : (cheeseOverdue ? overdueTag : `<span class="wcard-pill pending">⏳ ${appLang === 'es' ? 'Pendiente' : 'Pending'}</span>`);
       const sizeLabel = todayBatch.size === 'double' ? 'double' : 'single';
       const sizeChip = (cfg.singleBatchSize !== cfg.doubleBatchSize)
         ? `<span class="wcard-pill" style="background:#f0e8d0;color:#5a4a1a">${sizeLabel} (${todayBatch.units})</span>` : '';
@@ -5616,7 +5704,7 @@
       // and double buttons since they're distinct batch sizes.
       const showDouble = cfg.singleBatchSize !== cfg.doubleBatchSize;
       todayHtml = `
-        <div class="wcard ${isDone ? 'status-done' : (todayBatch.overdue ? 'status-overdue' : 'status-pending')}" style="--wcard-stripe:#E5C16A">
+        <div class="wcard ${isDone ? 'status-done' : (cheeseOverdue ? 'status-overdue' : 'status-pending')}" style="--wcard-stripe:#E5C16A">
           <div class="wcard-head">
             <div>
               <div class="wcard-name">${cfg.emoji} ${todayBatch.count === 1
@@ -5714,12 +5802,14 @@
         </div>
         ${upcoming.map(b => {
           const dateLabel = `${fmtDay(parseDate(b.date))} ${fmtShort(parseDate(b.date))}`;
-          const overdue = b.overdue ? ' 🚨' : '';
+          const overdue = (dipSku === CHEESE_KEY
+            ? cheeseCoverOverdue(splitCheeseCovers(b.covers || []).pack, dateStr)
+            : b.overdue) ? ' 🚨' : '';
           const sizeStr = b.count > 1
             ? ` · ${b.count} × ${Math.round(b.units / b.count)}`
             : (b.size === 'double' ? ` · double (${b.units})` : ` · ${b.units}`);
           const who = dipSku === CHEESE_KEY
-            ? `${renderCheesePackBar(b.covers || [])}${renderCheeseOrderRows(dipSku, b.date, b.covers || [])}`
+            ? `${renderCheesePackBar(b.covers || [])}${renderCheeseFreezeBar(b.covers || [])}${renderCheeseOrderRows(dipSku, b.date, b.covers || [])}`
             : '';
           return `<div style="padding:6px 12px;border-bottom:1px solid #eee;font:500 12px 'Manrope',sans-serif">
             <div><strong>${esc(dateLabel)}</strong>${overdue}${sizeStr}</div>
@@ -6825,9 +6915,9 @@
         else status = 'partial';
       }
       const label = t('dips_tab');
-      const packSuffix = formatCheesePackWeekSuffix({
+      const packSuffix = `${formatCheesePackWeekSuffix({
         cups: info.cups, bulkBags: info.bulkBags,
-      }, appLang);
+      }, appLang)}${formatCheeseWeekFreezeSuffix(info.freezeCups, appLang)}`;
       if (total > 0 && status !== 'done' && info.overdue) {
         const word = appLang === 'es' ? 'atrasado' : 'overdue';
         return `🚨 ${label}: ${fmtBatches(total)}${packSuffix} (${word})`;

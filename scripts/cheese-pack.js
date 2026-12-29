@@ -121,3 +121,7 @@ export function formatCheesePackWeekSuffix(pack, lang = 'en') {
 export function cheeseDipLabel(lang = 'en') {
   return isEs(lang) ? 'salsa de queso' : 'cheese dip';
 }
+
+export function isCheeseBufferCover(cover) {
+  return /^buffer\b/i.test(String((cover && cover.customer) || '').trim());
+}

@@ -1487,6 +1487,15 @@ function countedBefore(baselines, key, ts) {
   return String(ts || '') <= base.countTs;
 }
 
+// Last physical/weekly count for one SKU, including PR #284 countedAt and
+// alreadyLoadedIds. Callers that rebuild usable dip stock read this instead
+// of inventing a second count parser.
+export function getSkuCountBaseline(productionLogs, sku, skuAliases = {}) {
+  const key = String(sku || '');
+  if (!key) return null;
+  return buildCountBaselines(productionLogs, skuAliases)[key] || null;
+}
+
 function deliveryGoneAt(delivery) {
   const confirmed = String((delivery && delivery._confirmedAt) || '');
   const scanned = String((delivery && delivery._scannedAt) || '');
@@ -1508,7 +1517,7 @@ function deliveryAlreadyLoaded(delivery, base) {
 // count and the save was already loaded, so it is not deducted again.
 // alreadyLoadedIds and the 2026-12-21 date backfill skip the deduction even
 // when the confirm landed later. Deliveries dated before the count stay skipped.
-function deliveryApplies(delivery, base) {
+export function deliveryApplies(delivery, base) {
   if (!delivery || !['delivered', 'picked_up'].includes(delivery.status)) return false;
   if (!base || !base.countTs) return true;
   if (deliveryAlreadyLoaded(delivery, base)) return false;
