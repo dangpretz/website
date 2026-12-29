@@ -994,7 +994,7 @@ import {
 import {
   TOUR_STEPS, hasSeenTour, markTourSeen,
 } from '../../scripts/sales-crm-tour.js';
-import { aliasIdsFor, repIdMatches } from '../../scripts/sales-crm-rep.js';
+import { aliasIdsFor, repIdMatches, staffRows } from '../../scripts/sales-crm-rep.js';
 
 // ── Config ──────────────────────────────────────────────────────────────────
 const LOG_PATH = '/dangpretz/sales-crm';
@@ -1005,7 +1005,7 @@ const PRICING_LOG_PATH = '/dangpretz/commissions-config';
 const DELIVERY_LOG_PATH = '/dangpretz/delivery-planner';
 // Bump on every release — shown on the sidebar and Settings → About so a stale
 // browser-cached copy of this page is easy to spot.
-const CRM_VERSION = 'v1.16';
+const CRM_VERSION = 'v1.17';
 document.querySelectorAll('.crm-version').forEach(el => { el.textContent = CRM_VERSION; });
 const RISK_KEY = 'crm-risk-days';
 const REP_COLORS = [
@@ -1249,7 +1249,7 @@ function logout() {
 async function loadStaffDirectory() {
   try {
     const logs = await fetchLog(STAFF_LOG_PATH);
-    staffLogs = Array.isArray(logs) ? logs : [];
+    staffLogs = staffRows(logs);
     staffDirectory = resolveStaffDirectory(staffLogs);
   } catch (_) {
     staffDirectory = {};

@@ -45,7 +45,7 @@ export const TOUR_STEPS = [
   },
   {
     title: 'Your accounts on Today',
-    body: 'Today shows accounts saved under your current staff id and your older numeric id. You do not need to reassign those older accounts to see them.',
+    body: 'Today shows accounts saved under your current staff id and your older numeric id. The staff directory is matched by email, or by the name Emery Gray when a row has no email. You do not need to reassign those older accounts to see them.',
   },
   {
     title: 'Active customer care',
