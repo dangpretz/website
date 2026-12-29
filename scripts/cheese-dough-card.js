@@ -101,9 +101,18 @@ export function cheeseLineStatusTag(cover, today, lang = 'es') {
   return '';
 }
 
+function parseJsonList(value) {
+  if (Array.isArray(value)) return value;
+  try {
+    const parsed = JSON.parse(value || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
 function cheeseLinePack(delivery, skuAliases) {
-  let items = [];
-  try { items = JSON.parse(delivery.lineItems || '[]'); } catch (err) { items = []; }
+  const items = parseJsonList(delivery && delivery.lineItems);
   if (!Array.isArray(items)) return { cups: 0, bulkBags: 0, qty: 0 };
   let cups = 0;
   let bulkBags = 0;
@@ -169,8 +178,7 @@ export function usableCheeseDipOnHand({
     .forEach((row) => {
       if (!row || row.action !== 'cheese_done') return;
       if (base && base.countTs && String(row.timeStamp || '') <= base.countTs) return;
-      let comps = [];
-      try { comps = JSON.parse(row.completions || '[]'); } catch (err) { comps = []; }
+      const comps = parseJsonList(row.completions);
       comps.forEach((c) => {
         let key = String((c && c.sku) || '').trim();
         if (skuAliases && skuAliases[key]) key = skuAliases[key];
@@ -199,11 +207,16 @@ export function usableCheeseDipOnHand({
   // Unconfirmed customer cheese dated today or earlier is already packed
   // and leaving stock. Hold it out of usable cups until confirm. BUFFER
   // freeze stock stays in usable. These lines stay out of make-window need.
+  // Dates on or before the last cheese count are already in that physical
+  // count: live planner rows can stay "scheduled" for months after the
+  // event, and holding them again drains usable cups to 0.
   (deliveries || []).forEach((delivery) => {
     if (!delivery || isGoneStatus(delivery.status)) return;
     if (isBufferName(delivery.customer) || isBufferName(delivery.location)) return;
     const date = String(delivery.date || '').slice(0, 10);
     if (!date || date > asOf) return;
+    if (countDate && date <= countDate) return;
+    if (!countDate && date !== asOf) return;
     const pack = cheeseLinePack(delivery, skuAliases);
     if (pack.qty > 0) consumePiles(piles, pack.qty);
   });
@@ -278,21 +291,13 @@ export function cheeseDipNeedLines({
   };
 }
 
-export function cheeseDoughCardPlan({
-  productionLogs = [],
-  deliveries = [],
-  skuAliases = {},
-  today,
-} = {}) {
-  const asOf = today || denverCalendarDate();
-  const stock = usableCheeseDipOnHand({
-    productionLogs, deliveries, skuAliases, today: asOf,
-  });
-  const need = cheeseDipNeedLines({ deliveries, skuAliases, today: asOf });
+function planFromStockAndNeed(asOf, stock, need) {
   const shortfall = Math.max(0, need.cupsNeeded - stock.usable);
   const batches = Math.ceil(shortfall / CHEESE_BATCH_SIZE);
   const produced = batches * CHEESE_BATCH_SIZE;
-  const roundingExtra = Math.max(0, produced + stock.usable - need.cupsNeeded);
+  const roundingExtra = batches > 0
+    ? Math.max(0, produced + stock.usable - need.cupsNeeded)
+    : 0;
   const freezeCups = need.bufferCups + roundingExtra;
   return {
     today: asOf,
@@ -310,6 +315,68 @@ export function cheeseDoughCardPlan({
     nothingToMake: batches === 0,
     packOverdue: need.packLines.some((line) => line.overdue),
   };
+}
+
+function cheeseDoughCarriedPlan({
+  productionLogs, deliveries, skuAliases, today, extraCups,
+}) {
+  const stock = usableCheeseDipOnHand({
+    productionLogs, deliveries, skuAliases, today,
+  });
+  const carried = { ...stock, usable: n(stock.usable + extraCups) };
+  const need = cheeseDipNeedLines({ deliveries, skuAliases, today });
+  return planFromStockAndNeed(today, carried, need);
+}
+
+export function cheeseDoughCardPlan({
+  productionLogs = [],
+  deliveries = [],
+  skuAliases = {},
+  today,
+} = {}) {
+  const asOf = today || denverCalendarDate();
+  const stock = usableCheeseDipOnHand({
+    productionLogs, deliveries, skuAliases, today: asOf,
+  });
+  const need = cheeseDipNeedLines({ deliveries, skuAliases, today: asOf });
+  return planFromStockAndNeed(asOf, stock, need);
+}
+
+// Dough card, Dips card, week lists, and a later-day preview share this.
+// A future day counts unmade batches planned from today through the day
+// before, so the same 230 cups are not scheduled again tomorrow.
+export function cheeseDoughViewPlan({
+  productionLogs = [],
+  deliveries = [],
+  skuAliases = {},
+  today,
+  viewDate,
+} = {}) {
+  const asOf = today || denverCalendarDate();
+  const view = viewDate || asOf;
+  if (view <= asOf) {
+    return cheeseDoughCardPlan({
+      productionLogs, deliveries, skuAliases, today: view,
+    });
+  }
+  let extraCups = 0;
+  let day = asOf;
+  let guard = 0;
+  while (day < view && guard < 21) {
+    const dayPlan = day === asOf
+      ? cheeseDoughCardPlan({
+        productionLogs, deliveries, skuAliases, today: day,
+      })
+      : cheeseDoughCarriedPlan({
+        productionLogs, deliveries, skuAliases, today: day, extraCups,
+      });
+    extraCups += n(dayPlan.batches) * CHEESE_BATCH_SIZE;
+    day = addCalendarDays(day, 1);
+    guard += 1;
+  }
+  return cheeseDoughCarriedPlan({
+    productionLogs, deliveries, skuAliases, today: view, extraCups,
+  });
 }
 
 function batchWord(count, lang) {
