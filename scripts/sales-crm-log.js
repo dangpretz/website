@@ -7,6 +7,7 @@ export const STAFF_AUTH_PATH = '/dangpretz/staff-auth';
 export const STAFF_TOKEN_HEADER = 'X-Staff-Token';
 export const SALES_CRM_PATH = '/dangpretz/sales-crm';
 export const DELIVERY_PLANNER_PATH = '/dangpretz/delivery-planner';
+export const STAFF_DIRECTORY_PATH = '/dangpretz/staff-directory';
 
 export function unwrapLogRows(payload) {
   if (Array.isArray(payload)) return payload;

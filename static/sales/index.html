@@ -994,6 +994,7 @@ import {
 import {
   TOUR_STEPS, hasSeenTour, markTourSeen,
 } from '../../scripts/sales-crm-tour.js';
+import { aliasIdsFor, repIdMatches } from '../../scripts/sales-crm-rep.js';
 
 // ── Config ──────────────────────────────────────────────────────────────────
 const LOG_PATH = '/dangpretz/sales-crm';
@@ -1004,7 +1005,7 @@ const PRICING_LOG_PATH = '/dangpretz/commissions-config';
 const DELIVERY_LOG_PATH = '/dangpretz/delivery-planner';
 // Bump on every release — shown on the sidebar and Settings → About so a stale
 // browser-cached copy of this page is easy to spot.
-const CRM_VERSION = 'v1.15';
+const CRM_VERSION = 'v1.16';
 document.querySelectorAll('.crm-version').forEach(el => { el.textContent = CRM_VERSION; });
 const RISK_KEY = 'crm-risk-days';
 const REP_COLORS = [
@@ -1020,6 +1021,16 @@ const REP_COLORS = [
 // access to — resolved once at boot from the shared staff directory
 // (see loadStaffDirectory). No CRM-specific rep registry anymore.
 let staffDirectory = {};
+let staffLogs = [];
+let currentStaffName = '';
+function currentRepIds() {
+  if (!currentRepId || currentRepId === 'admin') return [];
+  return aliasIdsFor(currentRepId, staffLogs, { name: currentStaffName });
+}
+function ownsRep(repId) {
+  if (currentRepId === 'admin') return true;
+  return repIdMatches(repId, currentRepIds());
+}
 
 function getReps() {
   return Object.keys(staffDirectory)
@@ -1238,7 +1249,8 @@ function logout() {
 async function loadStaffDirectory() {
   try {
     const logs = await fetchLog(STAFF_LOG_PATH);
-    staffDirectory = resolveStaffDirectory(Array.isArray(logs) ? logs : []);
+    staffLogs = Array.isArray(logs) ? logs : [];
+    staffDirectory = resolveStaffDirectory(staffLogs);
   } catch (_) {
     staffDirectory = {};
   }
@@ -1511,9 +1523,9 @@ function navigate(view, params = {}) {
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 function renderDashboard() {
   const isAdmin = currentRepId === 'admin';
-  const myAccounts = isAdmin ? [...STATE.accounts.values()] : [...STATE.accounts.values()].filter(a => a.repId === currentRepId);
+  const myAccounts = isAdmin ? [...STATE.accounts.values()] : [...STATE.accounts.values()].filter(a => ownsRep(a.repId));
   const myAccountIds = new Set(myAccounts.map(a => a.id));
-  const myTasks = isAdmin ? [...STATE.tasks.values()] : [...STATE.tasks.values()].filter(t => t.repId === currentRepId || !t.repId);
+  const myTasks = isAdmin ? [...STATE.tasks.values()] : [...STATE.tasks.values()].filter(t => ownsRep(t.repId) || !t.repId);
   const myDeals = isAdmin ? [...STATE.deals.values()] : [...STATE.deals.values()].filter(d => myAccountIds.has(d.accountId));
 
   const overdueTasks = myTasks.filter(t => t.done !== 'true' && daysUntil(t.dueDate) < 0);
@@ -1634,7 +1646,7 @@ function renderAccounts() {
   const missingOnly = document.getElementById('acct-missing-filter')?.value === 'missing';
   const repFilter = isAdmin ? (document.getElementById('acct-rep-filter').value) : '';
   let accounts = [...STATE.accounts.values()];
-  if (!showAll) accounts = accounts.filter(a => a.repId === currentRepId);
+  if (!showAll) accounts = accounts.filter(a => ownsRep(a.repId));
   if (search) accounts = accounts.filter(a => a.name?.toLowerCase().includes(search) || a.contactName?.toLowerCase().includes(search));
   if (seg) accounts = accounts.filter(a => a.segment === seg);
   if (status === 'lost') accounts = accounts.filter(a => canonicalStage(a.status) === 'lost');
@@ -2292,7 +2304,7 @@ function renderPipeline() {
   const acctsByStatus = {};
   statuses.forEach(s => acctsByStatus[s] = []);
   [...STATE.accounts.values()].forEach(acct => {
-    if (!isAdmin && acct.repId !== currentRepId) return;
+    if (!isAdmin && !ownsRep(acct.repId)) return;
     if (segF && acct.segment !== segF) return;
     if (repF && acct.repId !== repF) return;
     const col = canonicalStage(acct.status);
@@ -2301,7 +2313,7 @@ function renderPipeline() {
   });
 
   const suggested = accountsSuggestedActive([...STATE.accounts.values()], deliveries, normalizeCustomerName)
-    .filter(a => isAdmin || a.repId === currentRepId);
+    .filter(a => isAdmin || ownsRep(a.repId));
   const board = document.getElementById('kanban-board');
   const review = suggested.length ? `<div class="review-box" id="active-review">
       <strong>${suggested.length} account${suggested.length===1?'':'s'} have confirmed deliveries but are not Active.</strong>
@@ -3946,6 +3958,7 @@ async function init() {
   // sales-crm access.
   const session = await requireAccess('sales-crm');
   currentRepId = session.isManager ? 'admin' : session.staffRef;
+  currentStaffName = session.name || '';
   await Promise.all([loadStaffDirectory(), loadData()]);
   populateSegmentDropdowns();
   showApp();
@@ -4112,18 +4125,21 @@ function renderToday() {
     comms: STATE.comms,
     today: today(),
     repId: currentRepId,
+    repIds: currentRepIds(),
     isAdmin: currentRepId === 'admin',
   });
   queue.overdue = sortByScore(queue.overdue, t => t.accountId);
   queue.dueToday = sortByScore(queue.dueToday, t => t.accountId);
   queue.stale = queue.stale.slice().sort((a, b) => accountScore(b).score - accountScore(a).score);
   const hot = hotLeads(STATE.accounts, STATE.comms, {
-    today: today(), repId: currentRepId, isAdmin: currentRepId === 'admin',
+    today: today(), repId: currentRepId, repIds: currentRepIds(), isAdmin: currentRepId === 'admin',
   });
   const suggestions = pendingReplySuggestions(STATE.comms, {
-    repId: currentRepId, isAdmin: currentRepId === 'admin', accounts: STATE.accounts,
+    repId: currentRepId, repIds: currentRepIds(), isAdmin: currentRepId === 'admin', accounts: STATE.accounts,
   });
-  const care = [...STATE.accounts.values()].flatMap(a => activeCareFlags(a, deliveriesForAccount(a), today())
+  const care = [...STATE.accounts.values()]
+    .filter(a => currentRepId === 'admin' || ownsRep(a.repId))
+    .flatMap(a => activeCareFlags(a, deliveriesForAccount(a), today())
     .map(flag => ({ account: a, flag })));
   const taskRow = (t, overdue) => {
     const acct = STATE.accounts.get(t.accountId);

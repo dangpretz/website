@@ -206,11 +206,15 @@ export function scoreAccount(account, {
 }
 
 export function hotLeads(accounts, comms, {
-  today = denverToday(), limit = 10, repId, isAdmin,
+  today = denverToday(), limit = 10, repId, repIds, isAdmin,
 } = {}) {
   const list = (accounts instanceof Map ? [...accounts.values()] : accounts || [])
     .filter((a) => canonicalStage(a.status) !== 'lost' && canonicalStage(a.status) !== 'active')
-    .filter((a) => isAdmin || !repId || a.repId === repId)
+    .filter((a) => {
+      if (isAdmin || (!repId && !(repIds && repIds.length))) return true;
+      const ids = (repIds && repIds.length) ? repIds.map(String) : [String(repId)];
+      return ids.includes(String(a.repId || ''));
+    })
     .map((account) => ({ account, ...scoreAccount(account, { comms, today }) }))
     .sort((a, b) => b.score - a.score || a.account.name.localeCompare(b.account.name));
   return list.slice(0, limit);

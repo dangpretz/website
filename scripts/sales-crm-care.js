@@ -104,14 +104,17 @@ export function activeCareFlags(account, deliveries, today = denverToday()) {
   return flags;
 }
 
-export function pendingReplySuggestions(comms, { repId, isAdmin, accounts } = {}) {
+export function pendingReplySuggestions(comms, {
+  repId, repIds, isAdmin, accounts,
+} = {}) {
   const list = comms || [];
   return list.filter((c) => {
     if (!c || !c.intent || String(c.suggestionAccepted) === 'true') return false;
     if (!c.accountId) return false;
-    if (isAdmin || !repId) return true;
+    if (isAdmin || (!repId && !(repIds && repIds.length))) return true;
     const acct = accounts instanceof Map ? accounts.get(c.accountId) : null;
-    return !acct || acct.repId === repId || !acct.repId;
+    const ids = (repIds && repIds.length) ? repIds.map(String) : [String(repId)];
+    return !acct || !acct.repId || ids.includes(String(acct.repId));
   });
 }
 

@@ -2,6 +2,7 @@
 
 import { resolveDeliveries, normalizeCustomerName } from './inventory.js';
 import { replaySalesCrm, unwrapLogRows } from './sales-crm-log.js';
+import { EMERY_LEGACY_REP_ID, repIdMatches } from './sales-crm-rep.js';
 import {
   canonicalStage, denverToday, originalDueDate, snoozeCount, todayQueue,
 } from './sales-crm-workbench.js';
@@ -10,7 +11,7 @@ import {
   SAMPLE_FOLLOWUP_DESC, activeCareFlags, hasOpenSampleFollowup,
 } from './sales-crm-care.js';
 
-export const EMERY_REP_ID = '4569';
+export const EMERY_REP_ID = EMERY_LEGACY_REP_ID;
 export const DPC_LOG_ORIGIN = 'https://dpc-log.drew-f39.workers.dev';
 export const STAFF_AUTH_ORIGIN = 'https://www.dangerouspretzel.com';
 
@@ -60,12 +61,13 @@ function tasksForAccountToday(tasks, accountId, today) {
 }
 
 export function buildEmeryDigest({
-  logs, plannerLogs, today = denverToday(), repId = EMERY_REP_ID,
+  logs, plannerLogs, today = denverToday(), repId = EMERY_REP_ID, repIds,
 }) {
+  const ids = (repIds && repIds.length) ? repIds.map(String) : [String(repId)];
   const state = replaySalesCrm(logs);
   const deliveries = resolveDeliveries(unwrapLogRows(plannerLogs));
   const hot = hotLeads(state.accounts, state.comms, {
-    today, repId: String(repId), isAdmin: false, limit: 10,
+    today, repId: String(repId), repIds: ids, isAdmin: false, limit: 10,
   });
   const queue = todayQueue({
     accounts: state.accounts,
@@ -73,6 +75,7 @@ export function buildEmeryDigest({
     comms: state.comms,
     today,
     repId,
+    repIds: ids,
     isAdmin: false,
   });
   const top = hot.map((row) => ({
@@ -88,14 +91,14 @@ export function buildEmeryDigest({
     && t.dueDate
     && t.dueDate <= today
     && (t.type === 'sample_followup' || /how did the samples go/i.test(t.description || ''))
-    && (!t.repId || String(t.repId) === String(repId))
+    && (!t.repId || repIdMatches(t.repId, ids))
   )).map((t) => ({
     account: accountName(state.accounts, t.accountId),
     description: t.description || SAMPLE_FOLLOWUP_DESC,
     dueDate: t.dueDate,
   }));
   const care = [...state.accounts.values()]
-    .filter((a) => !repId || String(a.repId) === String(repId) || !a.repId)
+    .filter((a) => !a.repId || repIdMatches(a.repId, ids))
     .flatMap((account) => activeCareFlags(
       account,
       deliveriesForAccount(account, deliveries),
@@ -159,16 +162,18 @@ function stageMoves(logs, start, end) {
 }
 
 export function buildWeeklyDigest({
-  logs, plannerLogs, today = denverToday(), emeryRepId = EMERY_REP_ID,
+  logs, plannerLogs, today = denverToday(), emeryRepId = EMERY_REP_ID, repIds,
 }) {
+  const ids = (repIds && repIds.length) ? repIds.map(String) : [String(emeryRepId)];
   const start = addDays(today, -6);
   const state = replaySalesCrm(logs);
   const deliveries = resolveDeliveries(unwrapLogRows(plannerLogs));
   const touches = state.comms.filter((c) => inWindow(c.date || ymdFromStamp(c), start, today));
-  const newAccounts = (logs || []).filter((row) => (
+  const rows = unwrapLogRows(logs);
+  const newAccounts = rows.filter((row) => (
     row.action === 'create_account' && inWindow(ymdFromStamp(row), start, today)
   ));
-  const moves = stageMoves(logs, start, today);
+  const moves = stageMoves(rows, start, today);
   const samples = state.samples.filter((s) => (
     inWindow(s.dateSent || ymdFromStamp(s), start, today)
   ));
@@ -188,7 +193,7 @@ export function buildWeeklyDigest({
       followUp,
     };
   });
-  const completed = (logs || []).filter((row) => (
+  const completed = rows.filter((row) => (
     row.action === 'update_task'
     && String(row.done) === 'true'
     && inWindow(ymdFromStamp(row), start, today)
@@ -216,10 +221,10 @@ export function buildWeeklyDigest({
     account: account.name,
     detail: flag.detail,
   })));
-  const emeryTouches = touches.filter((c) => String(c.repId) === String(emeryRepId)).length;
-  const emeryTasks = (logs || []).filter((row) => (
+  const emeryTouches = touches.filter((c) => repIdMatches(c.repId, ids)).length;
+  const emeryTasks = rows.filter((row) => (
     (row.action === 'create_task' || row.action === 'update_task')
-    && String(row.repId) === String(emeryRepId)
+    && repIdMatches(row.repId, ids)
     && inWindow(ymdFromStamp(row), start, today)
   )).length;
   const notes = [];
