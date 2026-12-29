@@ -37,7 +37,7 @@ module.exports = {
       },
     },
     {
-      files: ['scripts/crm-digest.mjs', 'scripts/crm-digest.test.js', 'scripts/sales-crm-lookalikes.test.js'],
+      files: ['scripts/crm-digest.mjs', 'scripts/crm-digest.test.js', 'scripts/sales-crm-lookalikes.test.js', 'scripts/sales-crm-log.js', 'scripts/sales-crm-digest.js'],
       env: { node: true, browser: false },
     },
     {

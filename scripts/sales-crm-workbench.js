@@ -125,16 +125,21 @@ function daysBetween(fromYmd, toYmd) {
   return Math.floor((b - a) / 86400000);
 }
 
-export function visibleAccounts(accounts, { repId, isAdmin, mineOnly }) {
+export function visibleAccounts(accounts, {
+  repId, repIds, isAdmin, mineOnly,
+}) {
   const list = accounts instanceof Map ? [...accounts.values()] : (accounts || []);
   if (isAdmin || !mineOnly) return list;
-  return list.filter((a) => a.repId === repId);
+  const ids = (repIds && repIds.length) ? repIds.map(String) : [String(repId || '')];
+  return list.filter((a) => ids.includes(String(a.repId || '')));
 }
 
 export function todayQueue({
-  accounts, tasks, comms, today, repId, isAdmin,
+  accounts, tasks, comms, today, repId, repIds, isAdmin,
 }) {
-  const mine = visibleAccounts(accounts, { repId, isAdmin, mineOnly: !isAdmin });
+  const mine = visibleAccounts(accounts, {
+    repId, repIds, isAdmin, mineOnly: !isAdmin,
+  });
   const mineIds = new Set(mine.map((a) => a.id));
   const openTasks = [...(tasks instanceof Map ? tasks.values() : tasks || [])]
     .filter((t) => String(t.done) !== 'true' && (!t.accountId || mineIds.has(t.accountId) || isAdmin));

@@ -9,7 +9,7 @@ function includesAny(haystack, needles) {
 
 function domainMatches(domain, list) {
   const d = String(domain || '').toLowerCase();
-  return (list || []).some((entry) => d === entry || d.endsWith('.' + entry));
+  return (list || []).some((entry) => d === entry || d.endsWith(`.${entry}`));
 }
 
 export function isVendorParty(party, config) {
@@ -74,7 +74,7 @@ export function skipReason(message, config, matchedAccount, context = {}) {
   // Precedence: list. That is the group relay, not a newsletter.
   const listUnsub = String(headers['list-unsubscribe'] || '');
   const viaGoogleGroup = /groups\.google\.com|googlegroups/i.test(listUnsub)
-    || /googlegroups\.com/i.test(String(headers['list-id'] || '') + String(headers['sender'] || ''));
+    || /googlegroups\.com/i.test(String(headers['list-id'] || '') + String(headers.sender || ''));
   if (!ooo && listUnsub && !viaGoogleGroup) return 'newsletter';
   const precedence = String(headers.precedence || '').toLowerCase();
   if (!ooo && ['bulk', 'junk'].includes(precedence)) return 'newsletter';
@@ -95,13 +95,15 @@ export function skipReason(message, config, matchedAccount, context = {}) {
   // the prospect's reply vendor mail.
   const counterparty = context.party || (fromInternal ? outsideRecipients[0] : from);
   if (counterparty && isVendorParty(counterparty, config)) return 'vendor';
-  if (fromInternal && outsideRecipients.length && outsideRecipients.every((p) => isVendorParty(p, config))) {
+  const recipientsAreVendors = outsideRecipients.every((p) => isVendorParty(p, config));
+  if (fromInternal && outsideRecipients.length && recipientsAreVendors) {
     return 'vendor';
   }
   if (!fromInternal && isVendorParty(from, config)) return 'vendor';
 
   if (!fromInternal && counterparty && isAutomatedParty(counterparty)) return 'notification';
-  if (fromInternal && outsideRecipients.length && outsideRecipients.every((p) => isAutomatedParty(p))) {
+  const recipientsAreAutomated = outsideRecipients.every((p) => isAutomatedParty(p));
+  if (fromInternal && outsideRecipients.length && recipientsAreAutomated) {
     return 'notification';
   }
   if (!fromInternal && labels.some((l) => BULK_CATEGORIES.includes(l)) && !matchedAccount) {
@@ -109,6 +111,10 @@ export function skipReason(message, config, matchedAccount, context = {}) {
   }
   if (!fromInternal && !matchedAccount && AUTOMATED_SUBJECT.test(message.subject || '')) {
     return 'notification';
+  }
+
+  if (/\b(resume|job application|applicant|now hiring)\b/i.test(`${message.subject || ''} ${message.snippet || ''}`)) {
+    return 'applicant';
   }
 
   // Permits, tax-exempt certificates and settlement paperwork are admin, not sales.

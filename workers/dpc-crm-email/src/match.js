@@ -9,7 +9,7 @@ export const PLATFORM_DOMAINS = [
 
 function domainInList(domain, list) {
   const d = String(domain || '').toLowerCase();
-  return (list || []).some((entry) => d === entry || d.endsWith('.' + entry));
+  return (list || []).some((entry) => d === entry || d.endsWith(`.${entry}`));
 }
 
 export function isPlatformDomain(domain) {
@@ -56,22 +56,44 @@ export function buildMatchIndex(state, config) {
     if (!byEmail.has(key)) byEmail.set(key, accountId);
     addTo(emailOwners, key, accountId);
     const domain = emailDomain(key);
-    if (!domain || config.freemailDomains.includes(domain) || domain === config.internalDomain) return;
+    if (!domain || config.freemailDomains.includes(domain)) return;
+    if (domain === config.internalDomain) return;
     if (isPlatformDomain(domain)) return;
     addTo(byDomain, domain, accountId);
     const stem = domainStem(domain);
     if (stem && stem.length >= 5) addTo(byStem, stem, accountId);
   };
 
+  const addEmailsInText = (text, accountId) => {
+    const found = String(text || '').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [];
+    found.forEach((email) => addEmail(email, accountId));
+  };
+
   state.accounts.forEach((account) => {
     addEmail(account.contactEmail, account.id);
+    addEmailsInText(account.notes, account.id);
+    addEmailsInText(account.contactEmail, account.id);
   });
 
   state.contacts.forEach((contact) => {
     addEmail(contact.email, contact.accountId);
+    addEmailsInText(contact.notes, contact.accountId);
+    addEmailsInText(contact.email, contact.accountId);
   });
 
-  return { byEmail, emailOwners, byDomain, byStem };
+  (state.comms || []).forEach((comm) => {
+    if (!comm || !comm.accountId) return;
+    addEmailsInText(comm.from, comm.accountId);
+    addEmailsInText(comm.to, comm.accountId);
+    addEmailsInText(comm.email, comm.accountId);
+    addEmailsInText(comm.summary, comm.accountId);
+    addEmailsInText(comm.snippet, comm.accountId);
+    addEmailsInText(comm.subject, comm.accountId);
+  });
+
+  return {
+    byEmail, emailOwners, byDomain, byStem,
+  };
 }
 
 // Domain matching only when exactly one account uses that domain. A domain
@@ -199,6 +221,8 @@ export function domainUsedByAnyAccount(email, index) {
 
 export function threadAccountId(state, threadId) {
   if (!threadId) return null;
-  const hit = (state.comms || []).find((c) => c.gmailThreadId && c.gmailThreadId === threadId && state.accounts.has(c.accountId));
+  const hit = (state.comms || []).find((c) => (
+    c.gmailThreadId && c.gmailThreadId === threadId && state.accounts.has(c.accountId)
+  ));
   return hit ? hit.accountId : null;
 }

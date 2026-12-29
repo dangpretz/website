@@ -1,9 +1,15 @@
 #!/usr/bin/env node
-// Morning and weekly Sales CRM digests. Reads dpc-log with a staff token.
+// Morning and weekly Sales CRM digests. Auth and fetch match the CRM UI.
 
 import {
-  DPC_LOG_ORIGIN,
-  STAFF_AUTH_ORIGIN,
+  DELIVERY_PLANNER_PATH,
+  SALES_CRM_PATH,
+  STAFF_DIRECTORY_PATH,
+  assertSalesCrmLoaded,
+  fetchStaffLog,
+  loginWithStaffPin,
+} from './sales-crm-log.js';
+import {
   buildEmeryDigest,
   buildWeeklyDigest,
   renderEmeryHtml,
@@ -11,39 +17,29 @@ import {
   renderWeeklyHtml,
   renderWeeklyText,
 } from './sales-crm-digest.js';
+import { resolveRepIds } from './sales-crm-rep.js';
 
 function usage() {
   return `Usage:
   PLANNER_ADMIN_PIN=... node scripts/crm-digest.mjs --emery
   PLANNER_ADMIN_PIN=... node scripts/crm-digest.mjs --weekly
-  Add --json for JSON, or --html for HTML. Default is plain text.
+  Add --json for JSON, --html for HTML, or --debug for rep-match counts.
 `;
 }
 
-async function staffToken(pin) {
-  const response = await fetch(`${DPC_LOG_ORIGIN}/dangpretz/staff-auth`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Origin: STAFF_AUTH_ORIGIN,
-    },
-    body: JSON.stringify({ code: pin }),
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok || !body.token) {
-    throw new Error(`staff-auth failed: HTTP ${response.status}`);
-  }
-  return body.token;
-}
-
-async function fetchLog(path, token) {
-  const response = await fetch(`${DPC_LOG_ORIGIN}${path}?_t=${Date.now()}`, {
-    headers: { 'X-Staff-Token': token },
-  });
-  if (!response.ok) {
-    throw new Error(`GET ${path} failed: HTTP ${response.status}`);
-  }
-  return response.json();
+function repCounts(state, repIds) {
+  const ids = repIds.map(String);
+  const accounts = [...state.accounts.values()];
+  const matched = accounts.filter((a) => ids.includes(String(a.repId || '')));
+  const openTasks = [...state.tasks.values()].filter((t) => (
+    String(t.done) !== 'true' && (!t.repId || ids.includes(String(t.repId)))
+  ));
+  return {
+    accountsTotal: accounts.length,
+    accountsMatched: matched.length,
+    openTasksForRep: openTasks.length,
+    repIds: ids,
+  };
 }
 
 async function main(argv) {
@@ -51,6 +47,7 @@ async function main(argv) {
   const weekly = argv.includes('--weekly');
   const asJson = argv.includes('--json');
   const asHtml = argv.includes('--html');
+  const debug = argv.includes('--debug');
   if (emery === weekly) {
     process.stderr.write(usage());
     process.exitCode = 1;
@@ -62,14 +59,30 @@ async function main(argv) {
     process.exitCode = 1;
     return;
   }
-  const token = await staffToken(pin);
-  const [logs, plannerLogs] = await Promise.all([
-    fetchLog('/dangpretz/sales-crm', token),
-    fetchLog('/dangpretz/delivery-planner', token),
+  const token = await loginWithStaffPin(pin);
+  const [logs, plannerLogs, staffLogs] = await Promise.all([
+    fetchStaffLog(SALES_CRM_PATH, token),
+    fetchStaffLog(DELIVERY_PLANNER_PATH, token),
+    fetchStaffLog(STAFF_DIRECTORY_PATH, token),
   ]);
+  const state = assertSalesCrmLoaded(logs);
+  const repIds = resolveRepIds(staffLogs);
+  if (repIds.length < 2) {
+    throw new Error('staff directory did not resolve Emery staff ids for emery@dangerouspretzel.com.');
+  }
+  const counts = repCounts(state, repIds);
+  if (debug) {
+    process.stderr.write(`${JSON.stringify(counts)}\n`);
+  }
+  if (!counts.accountsMatched) {
+    throw new Error(`0 accounts match Emery rep ids: ${repIds.join(', ')}`);
+  }
   const digest = emery
-    ? buildEmeryDigest({ logs, plannerLogs })
-    : buildWeeklyDigest({ logs, plannerLogs });
+    ? buildEmeryDigest({ logs, plannerLogs, repIds })
+    : buildWeeklyDigest({ logs, plannerLogs, repIds });
+  digest.accountCount = state.accounts.size;
+  digest.taskCount = state.tasks.size;
+  digest.repIds = repIds;
   if (asJson) {
     process.stdout.write(`${JSON.stringify(digest, null, 2)}\n`);
     return;

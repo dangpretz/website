@@ -4,7 +4,6 @@ import {
   accountNameFromParty,
   buildMatchIndex,
   matchAccount,
-  matchAccountBySubject,
   subjectMentionsKnownAccount,
   domainUsedByAnyAccount,
   outsideParties,
@@ -25,14 +24,15 @@ import { classifyReplyIntent, intentLogFields } from './intent.js';
 import { isVendorParty, skipReason } from './skip.js';
 import { tasksForInboundProspectReply, isBillingSubject, isAutoReplyComm } from './tasks.js';
 
-
 const SALES_WORDS = /\b(pretzels?|samples?|sampling|wholesale|concessions?|menu|distributor|sysco|us foods|pricing|price list)\b/i;
 const NON_SALES_WORDS = /\b(invoice|invoices|payment|paid|statement|paystub|paystubs|payroll|insurance|coverage|loan|quote request|settlement|termination|tax exempt|permit|permits|schedule is out|shifts?|verification|receipt|sales report|whistleblower|case no)\b/i;
 const STAFF_DOMAINS = ['pauljfoley.com'];
 
 // Auto-create only for real outside sales correspondence that does not
 // already belong to an existing account.
-export function blockNewAccountReason({ message, party, direction, config }) {
+export function blockNewAccountReason({
+  message, party, config,
+}) {
   const email = normalizeEmail(party && party.email);
   const domain = email.split('@')[1] || '';
   if (!email) return 'no-counterparty';
@@ -47,9 +47,11 @@ export function blockNewAccountReason({ message, party, direction, config }) {
   if (/\b(catering software|resident perks|custom packaging|beta is live|price increase notification)\b/i.test(blob)) {
     return 'solicitation';
   }
+  if (/\b(resume|application|applicant|now hiring|job opening)\b/i.test(blob)) {
+    return 'applicant';
+  }
   return null;
 }
-
 
 export function normalizeSubject(subject) {
   let s = String(subject || '').toLowerCase();
@@ -170,14 +172,19 @@ export function processMessage({
     const threadHit = threadAccountId(state, message.gmailThreadId);
     if (threadHit) match = { accountId: threadHit, via: 'thread' };
   }
+  let alsoAccountIds = [];
   if (!match && ambiguous) {
-    const words = new Set(String(message.subject || '').toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length >= 4));
+    const blob = `${message.subject || ''} ${message.snippet || ''} ${message.bodyText || ''}`.toLowerCase();
+    const words = new Set(blob.split(/[^a-z0-9']+/).filter((w) => w.length >= 4));
     const named = ambiguous.candidates.filter((id) => {
       const acct = state.accounts.get(id);
-      const tokens = String((acct && acct.name) || '').toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length >= 4);
+      const name = String((acct && acct.name) || '').toLowerCase().replace(/^the\s+/, '');
+      if (name && blob.includes(name)) return true;
+      const tokens = name.split(/[^a-z0-9']+/).filter((w) => w.length >= 6);
       return tokens.some((t) => words.has(t));
     });
-    if (named.length === 1) match = { accountId: named[0], via: 'email+subject' };
+    if (named.length === 1) match = { accountId: named[0], via: 'email+venue' };
+    else alsoAccountIds = ambiguous.candidates.filter((id) => state.accounts.has(id));
   }
 
   const matchedAccount = match ? state.accounts.get(match.accountId) : null;
@@ -203,14 +210,16 @@ export function processMessage({
   let account = matchedAccount;
   let accountId = match && match.accountId;
 
-  if (!accountId && ambiguous) {
-    return {
-      skipped: 'ambiguous-account', keys, actions: [], message,
-    };
+  if (!accountId && alsoAccountIds.length) {
+    [accountId] = alsoAccountIds;
+    account = state.accounts.get(accountId);
+    match = { accountId, via: 'email+both' };
   }
 
   if (!accountId) {
-    const createBlock = blockNewAccountReason({ message, party, direction, config })
+    const createBlock = blockNewAccountReason({
+      message, party, direction, config,
+    })
       || (domainUsedByAnyAccount(party.email, index) ? 'unmatched-known-domain' : null)
       || (subjectMentionsKnownAccount(message.subject, state, message.snippet) ? 'possible-duplicate' : null);
     if (createBlock) {
@@ -304,6 +313,13 @@ export function processMessage({
     Object.assign(comm, intentLogFields(classified));
   }
   actions.push(comm);
+  alsoAccountIds.filter((id) => id !== accountId).forEach((id) => {
+    actions.push({
+      ...comm,
+      id: genId(),
+      accountId: id,
+    });
+  });
 
   const nextState = applyProposed({
     accounts: new Map(state.accounts),
@@ -312,17 +328,21 @@ export function processMessage({
     tasks: new Map(state.tasks),
   }, actions);
 
-  const liveAccount = nextState.accounts.get(accountId);
-  // Billing threads and automatic replies are not prospect replies.
-  if (!isBillingSubject(comm.subject) && !isAutoReplyComm(comm)) {
-    tasksForInboundProspectReply({
-      state: nextState,
-      account: liveAccount,
-      comm,
-      config,
-      now,
-    }).forEach((task) => actions.push(task));
-  }
+  const loggedIds = [accountId, ...alsoAccountIds.filter((id) => id !== accountId)];
+  loggedIds.forEach((id) => {
+    const liveAccount = nextState.accounts.get(id);
+    const logged = actions.find((a) => a.action === 'log_comm' && a.accountId === id) || comm;
+    // Billing threads and automatic replies are not prospect replies.
+    if (!isBillingSubject(logged.subject) && !isAutoReplyComm(logged)) {
+      tasksForInboundProspectReply({
+        state: nextState,
+        account: liveAccount,
+        comm: logged,
+        config,
+        now,
+      }).forEach((task) => actions.push(task));
+    }
+  });
 
   return {
     skipped: null,

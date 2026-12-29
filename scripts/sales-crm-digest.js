@@ -1,6 +1,8 @@
 // Pure digest builders. The CLI reads live logs; tests pass fixtures.
 
 import { resolveDeliveries, normalizeCustomerName } from './inventory.js';
+import { replaySalesCrm, unwrapLogRows } from './sales-crm-log.js';
+import { EMERY_LEGACY_REP_ID, repIdMatches } from './sales-crm-rep.js';
 import {
   canonicalStage, denverToday, originalDueDate, snoozeCount, todayQueue,
 } from './sales-crm-workbench.js';
@@ -9,42 +11,11 @@ import {
   SAMPLE_FOLLOWUP_DESC, activeCareFlags, hasOpenSampleFollowup,
 } from './sales-crm-care.js';
 
-export const EMERY_REP_ID = '4569';
+export const EMERY_REP_ID = EMERY_LEGACY_REP_ID;
 export const DPC_LOG_ORIGIN = 'https://dpc-log.drew-f39.workers.dev';
 export const STAFF_AUTH_ORIGIN = 'https://www.dangerouspretzel.com';
 
-export function replaySalesCrm(logs) {
-  const accounts = new Map();
-  const tasks = new Map();
-  const comms = [];
-  const samples = [];
-  (Array.isArray(logs) ? logs : []).forEach((row) => {
-    if (!row || !row.action) return;
-    if (row.action === 'create_account' && row.id) {
-      accounts.set(row.id, { ...row, repId: row.repId || 'admin' });
-    } else if (row.action === 'update_account' && row.id) {
-      const existing = accounts.get(row.id) || {};
-      accounts.set(row.id, { ...existing, ...row, repId: existing.repId || row.repId || 'admin' });
-    } else if (row.action === 'delete_account' && row.id) {
-      accounts.delete(row.id);
-    } else if (row.action === 'reassign_account' && row.id) {
-      const existing = accounts.get(row.id);
-      if (existing) existing.repId = row.repId;
-    } else if (row.action === 'create_task' || row.action === 'update_task') {
-      if (row.id) tasks.set(row.id, { ...(tasks.get(row.id) || {}), ...row });
-    } else if (row.action === 'log_comm') {
-      if (!comms.find((c) => c.id === row.id)) comms.push(row);
-    } else if (row.action === 'log_sample') {
-      if (!samples.find((s) => s.id === row.id)) samples.push(row);
-    } else if (row.action === 'accept_suggestion') {
-      const comm = comms.find((c) => c.id === row.commId);
-      if (comm) comm.suggestionAccepted = 'true';
-    }
-  });
-  return {
-    accounts, tasks, comms, samples,
-  };
-}
+export { replaySalesCrm, unwrapLogRows };
 
 export function deliveriesForAccount(account, deliveries) {
   const key = String(normalizeCustomerName(account.name || '') || account.name || '')
@@ -90,12 +61,13 @@ function tasksForAccountToday(tasks, accountId, today) {
 }
 
 export function buildEmeryDigest({
-  logs, plannerLogs, today = denverToday(), repId = EMERY_REP_ID,
+  logs, plannerLogs, today = denverToday(), repId = EMERY_REP_ID, repIds,
 }) {
+  const ids = (repIds && repIds.length) ? repIds.map(String) : [String(repId)];
   const state = replaySalesCrm(logs);
-  const deliveries = resolveDeliveries(Array.isArray(plannerLogs) ? plannerLogs : []);
+  const deliveries = resolveDeliveries(unwrapLogRows(plannerLogs));
   const hot = hotLeads(state.accounts, state.comms, {
-    today, repId, isAdmin: false, limit: 10,
+    today, repId: String(repId), repIds: ids, isAdmin: false, limit: 10,
   });
   const queue = todayQueue({
     accounts: state.accounts,
@@ -103,6 +75,7 @@ export function buildEmeryDigest({
     comms: state.comms,
     today,
     repId,
+    repIds: ids,
     isAdmin: false,
   });
   const top = hot.map((row) => ({
@@ -118,14 +91,14 @@ export function buildEmeryDigest({
     && t.dueDate
     && t.dueDate <= today
     && (t.type === 'sample_followup' || /how did the samples go/i.test(t.description || ''))
-    && (!t.repId || t.repId === repId)
+    && (!t.repId || repIdMatches(t.repId, ids))
   )).map((t) => ({
     account: accountName(state.accounts, t.accountId),
     description: t.description || SAMPLE_FOLLOWUP_DESC,
     dueDate: t.dueDate,
   }));
   const care = [...state.accounts.values()]
-    .filter((a) => !repId || a.repId === repId || !a.repId)
+    .filter((a) => !a.repId || repIdMatches(a.repId, ids))
     .flatMap((account) => activeCareFlags(
       account,
       deliveriesForAccount(account, deliveries),
@@ -189,16 +162,18 @@ function stageMoves(logs, start, end) {
 }
 
 export function buildWeeklyDigest({
-  logs, plannerLogs, today = denverToday(), emeryRepId = EMERY_REP_ID,
+  logs, plannerLogs, today = denverToday(), emeryRepId = EMERY_REP_ID, repIds,
 }) {
+  const ids = (repIds && repIds.length) ? repIds.map(String) : [String(emeryRepId)];
   const start = addDays(today, -6);
   const state = replaySalesCrm(logs);
-  const deliveries = resolveDeliveries(Array.isArray(plannerLogs) ? plannerLogs : []);
+  const deliveries = resolveDeliveries(unwrapLogRows(plannerLogs));
   const touches = state.comms.filter((c) => inWindow(c.date || ymdFromStamp(c), start, today));
-  const newAccounts = (logs || []).filter((row) => (
+  const rows = unwrapLogRows(logs);
+  const newAccounts = rows.filter((row) => (
     row.action === 'create_account' && inWindow(ymdFromStamp(row), start, today)
   ));
-  const moves = stageMoves(logs, start, today);
+  const moves = stageMoves(rows, start, today);
   const samples = state.samples.filter((s) => (
     inWindow(s.dateSent || ymdFromStamp(s), start, today)
   ));
@@ -218,7 +193,7 @@ export function buildWeeklyDigest({
       followUp,
     };
   });
-  const completed = (logs || []).filter((row) => (
+  const completed = rows.filter((row) => (
     row.action === 'update_task'
     && String(row.done) === 'true'
     && inWindow(ymdFromStamp(row), start, today)
@@ -246,10 +221,10 @@ export function buildWeeklyDigest({
     account: account.name,
     detail: flag.detail,
   })));
-  const emeryTouches = touches.filter((c) => c.repId === emeryRepId).length;
-  const emeryTasks = (logs || []).filter((row) => (
+  const emeryTouches = touches.filter((c) => repIdMatches(c.repId, ids)).length;
+  const emeryTasks = rows.filter((row) => (
     (row.action === 'create_task' || row.action === 'update_task')
-    && row.repId === emeryRepId
+    && repIdMatches(row.repId, ids)
     && inWindow(ymdFromStamp(row), start, today)
   )).length;
   const notes = [];

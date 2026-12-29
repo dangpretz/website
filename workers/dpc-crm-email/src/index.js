@@ -67,7 +67,6 @@ export default {
       return json(health);
     }
 
-
     // Read-only export for offline dry runs. Admin token required. Never
     // writes the CRM, never touches cursors, seen keys, or the review log.
     if (url.pathname === '/dryrun/messages') {
@@ -91,7 +90,9 @@ export default {
       }
       const q = url.searchParams.get('q') || '';
       const page = await gmail.listMessages(mailbox, q, url.searchParams.get('pageToken') || undefined);
-      return json({ mailbox, q, messages: page.messages || [], nextPageToken: page.nextPageToken || null });
+      return json({
+        mailbox, q, messages: page.messages || [], nextPageToken: page.nextPageToken || null,
+      });
     }
 
     if (url.pathname === '/dryrun/crm') {

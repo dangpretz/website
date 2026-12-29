@@ -44,6 +44,7 @@ h2{font-size:18px;margin:0 0 8px}
       <li>The Hot leads card shows the top 10 scores.</li>
       <li>Open an account to edit venue type, volume S/M/L, local override, and event date.</li>
       <li>Chips explain the score: local delivery, recent reply, in season, going cold.</li>
+      <li>A hotel or convention resort is not scored as a ski resort unless the name has a ski signal such as ski, mountain, snow, or lift.</li>
     </ol>
     <div class="mock"><strong>Score mockup</strong> 78
       <span class="chip">Ski resort</span><span class="chip">Local delivery</span><span class="chip">Recent reply</span></div>
@@ -92,6 +93,10 @@ h2{font-size:18px;margin:0 0 8px}
     <h2>Auto-logged email</h2>
     <ol>
       <li>When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link.</li>
+      <li>Mail matches an existing account by the contact email, or by another address saved in the account notes or earlier messages. A shared company domain alone does not pick the account.</li>
+      <li>If one contact belongs to two venues, the CRM uses the thread or the venue name in the subject or message. If it still cannot tell, it logs the email on both accounts.</li>
+      <li>A prospect reply can add a Follow up task, or Send samples when they ask for samples. If you wrote and they have not answered for 3 business days, a Nudge can appear on Today.</li>
+      <li>Nudges are not created for invoices, orders, or when a later call, visit, or note is already logged.</li>
       <li>Older notes that only have a summary still show.</li>
     </ol>
   </section>
@@ -135,8 +140,17 @@ h2{font-size:18px;margin:0 0 8px}
   </section>
 
   <section>
+    <h2>Your accounts on Today</h2>
+    <ol>
+      <li>Today, Hot leads, and the Mine account list include accounts saved under your current staff id and your older numeric id.</li>
+      <li>The staff directory is matched by email, or by the name Emery Gray when a row has no email.</li>
+      <li>You do not need to reassign those older accounts to see them.</li>
+    </ol>
+  </section>
+
+  <section>
     <h2>What’s new tour</h2>
-    <p>The tour opens once per CRM version. This page covers v1.16, including auto-logged email, reply suggestion chips, Lookalikes, and the digests. Tap ? Help in the sidebar to open the tour again.</p>
+    <p>The tour opens once per CRM version. This page covers v1.19, including auto-logged email, follow-up tasks, and nudges. Tap ? Help in the sidebar to open the tour again.</p>
   </section>
 </main>
 </body>

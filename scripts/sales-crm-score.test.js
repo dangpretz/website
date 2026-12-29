@@ -9,6 +9,16 @@ describe('lead score', () => {
   it('guesses venue type from the account name', () => {
     assert.equal(guessVenueType('Park City Ski Resort'), 'ski');
     assert.equal(guessVenueType('Hopkins Brewing'), 'brewery');
+    assert.equal(guessVenueType('Gaylord Pacific Resort and Convention Center'), 'other');
+    assert.equal(guessVenueType('Snowbird'), 'ski');
+    const gaylord = scoreAccount({
+      id: 'g',
+      name: 'Gaylord Pacific Resort and Convention Center',
+      status: 'prospect',
+    }, { today: '2026-12-29', comms: [] });
+    assert.equal(gaylord.venueType, 'other');
+    assert.equal(gaylord.chips.includes('Ski resort'), false);
+    assert.equal(gaylord.chips.includes('In season'), false);
   });
 
   it('treats Salt Lake and Provo addresses as local', () => {

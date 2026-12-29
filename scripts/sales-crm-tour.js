@@ -21,7 +21,7 @@ export const TOUR_STEPS = [
   },
   {
     title: 'Hot leads',
-    body: 'The top of Today shows the ten highest lead scores. Each score has chips that say why: venue, volume, local delivery, replies, season, and how fresh the last touch is.',
+    body: 'The top of Today shows the ten highest lead scores. Each score has chips that say why: venue, volume, local delivery, replies, season, and how fresh the last touch is. A hotel or convention resort is not treated as a ski resort unless the name has a ski signal.',
   },
   {
     title: 'Stages and Active review',
@@ -37,7 +37,7 @@ export const TOUR_STEPS = [
   },
   {
     title: 'Auto-logged email',
-    body: 'When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link. Older notes that only have a summary still show.',
+    body: 'When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link. A prospect reply can create a Follow up or Send samples task. If you emailed and heard nothing for 3 business days, a Nudge can appear. Invoice, order, and later manual notes do not get a nudge. Older notes that only have a summary still show.',
   },
   {
     title: 'Reply suggestions and templates',
@@ -46,6 +46,10 @@ export const TOUR_STEPS = [
   {
     title: 'Lookalikes',
     body: 'Today has a Lookalikes panel. It ranks prospects that look like your best Active customers: same venue type, area, or volume, and it names the SKUs those customers buy. It only suggests. It never changes a stage.',
+  },
+  {
+    title: 'Your accounts on Today',
+    body: 'Today shows accounts saved under your current staff id and your older numeric id. The staff directory is matched by email, or by the name Emery Gray when a row has no email. You do not need to reassign those older accounts to see them.',
   },
   {
     title: 'Active customer care',
