@@ -4,6 +4,9 @@ import { describe, it } from 'node:test';
 import {
   buildEmeryDigest, buildWeeklyDigest, renderEmeryText, renderWeeklyText,
 } from './sales-crm-digest.js';
+import {
+  assertSalesCrmLoaded, replaySalesCrm, staffTokenFromAuthBody, unwrapLogRows,
+} from './sales-crm-log.js';
 
 const logs = [
   {
@@ -147,5 +150,55 @@ describe('crm digests', () => {
     assert.ok(digest.notes.every((n) => !/about|maybe|probably/i.test(n)));
     const text = renderWeeklyText(digest);
     assert.match(text, /Touches logged: 1/);
+  });
+
+  it('replays a wrapped live-shaped log and rejects an empty account load', () => {
+    const wrapped = {
+      rows: [
+        {
+          action: 'create_account',
+          id: 'acct-1',
+          name: 'Hopkins Brewing',
+          status: 'prospect',
+          repId: '4569',
+          contactEmail: 'cole@hopkinsbrewing.com',
+          timeStamp: '2026-12-01T18:00:00.000Z',
+        },
+        {
+          action: 'create_task',
+          id: 'task-1',
+          accountId: 'acct-1',
+          description: 'Follow up',
+          dueDate: '2026-12-28',
+          done: 'false',
+          priority: 'high',
+          repId: '4569',
+          timeStamp: '2026-12-27T18:00:00.000Z',
+        },
+        {
+          action: 'update_task',
+          id: 'task-1',
+          dueDate: '2026-12-29',
+          done: 'false',
+          timeStamp: '2026-12-28T18:00:00.000Z',
+        },
+      ],
+    };
+    assert.equal(unwrapLogRows(wrapped).length, 3);
+    const state = replaySalesCrm(wrapped);
+    assert.equal(state.accounts.size, 1);
+    assert.equal(state.accounts.get('acct-1').name, 'Hopkins Brewing');
+    assert.equal(state.tasks.get('task-1').dueDate, '2026-12-29');
+    assert.equal(state.tasks.get('task-1').description, 'Follow up');
+    const digest = buildEmeryDigest({
+      logs: wrapped,
+      plannerLogs: { rows: [] },
+      today: '2026-12-29',
+    });
+    assert.equal(digest.top.length, 1);
+    assert.equal(digest.top[0].name, 'Hopkins Brewing');
+    assert.equal(staffTokenFromAuthBody({ ok: true, token: 'abc', staffRef: '4569' }), 'abc');
+    assert.throws(() => assertSalesCrmLoaded({ rows: [] }), /0 rows/);
+    assert.throws(() => assertSalesCrmLoaded({ error: 'unauthorized' }), /0 rows/);
   });
 });
