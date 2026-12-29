@@ -21,7 +21,7 @@ export const TOUR_STEPS = [
   },
   {
     title: 'Hot leads',
-    body: 'The top of Today shows the ten highest lead scores. Each score has chips that say why: venue, volume, local delivery, replies, season, and how fresh the last touch is.',
+    body: 'The top of Today shows the ten highest lead scores. Each score has chips that say why: venue, volume, local delivery, replies, season, and how fresh the last touch is. A hotel or convention resort is not treated as a ski resort unless the name has a ski signal.',
   },
   {
     title: 'Stages and Active review',
