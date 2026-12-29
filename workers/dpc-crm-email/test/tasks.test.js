@@ -6,8 +6,12 @@ import {
   TASK_FOLLOW_UP,
   TASK_NUDGE,
   TASK_SAMPLES,
+  TYPE_FOLLOW_UP,
+  TYPE_SAMPLES,
   nudgeActions,
   openTaskOfType,
+  taskHasIntent,
+  taskTypeOf,
   tasksForInboundProspectReply,
 } from '../src/tasks.js';
 import { sampleState, testConfig } from './helpers.js';
@@ -30,6 +34,7 @@ describe('auto tasks', () => {
     assert.equal(follow.dueDate, nextBusinessDay('2026-12-18'));
     assert.equal(follow.dueDate, '2026-12-21');
     assert.equal(follow.repId, '4569');
+    assert.equal(follow.type, TYPE_FOLLOW_UP);
   });
 
   it('creates Send samples when the reply asks for samples', () => {
@@ -41,7 +46,9 @@ describe('auto tasks', () => {
       config,
       now: new Date('2026-12-29T18:00:00Z'),
     });
-    assert.ok(actions.some((a) => a.description === TASK_SAMPLES));
+    const samples = actions.find((a) => a.description === TASK_SAMPLES);
+    assert.ok(samples);
+    assert.equal(samples.type, TYPE_SAMPLES);
   });
 
   it('does not duplicate an open task of the same type', () => {
@@ -87,6 +94,7 @@ describe('auto tasks', () => {
     });
     assert.equal(nudges.length, 1);
     assert.equal(nudges[0].description, TASK_NUDGE);
+    assert.equal(nudges[0].type, 'nudge');
 
     state.tasks.set(nudges[0].id, nudges[0]);
     const close = tasksForInboundProspectReply({
@@ -113,5 +121,68 @@ describe('auto tasks', () => {
       state, config, now: new Date('2026-12-29T18:00:00Z'),
     });
     assert.equal(nudges.some((n) => n.accountId === 'acct-gmail'), false);
+  });
+
+  it('treats Emery free-form FU and sample names as the same intent', () => {
+    assert.equal(taskHasIntent({ description: 'FU - Samples' }, TYPE_FOLLOW_UP), true);
+    assert.equal(taskHasIntent({ description: 'FU - Samples' }, TYPE_SAMPLES), true);
+    assert.equal(taskHasIntent({ description: 'FU' }, TYPE_FOLLOW_UP), true);
+    assert.equal(taskHasIntent({ description: 'Follow up w/ Scott' }, TYPE_FOLLOW_UP), true);
+    assert.equal(taskHasIntent({ description: 'FFU - No response' }, TYPE_FOLLOW_UP), true);
+    assert.equal(taskHasIntent({ description: 'Sample drop' }, TYPE_SAMPLES), true);
+    assert.equal(taskHasIntent({ description: 'Samples Drop off date?' }, TYPE_SAMPLES), true);
+    assert.equal(taskHasIntent({ description: 'Get warmer' }, TYPE_FOLLOW_UP), false);
+    assert.equal(taskTypeOf({ type: 'follow_up', description: 'Anything' }), TYPE_FOLLOW_UP);
+  });
+
+  it('does not create Follow up or Send samples when a matching open FU/sample task exists', () => {
+    const state = sampleState();
+    state.tasks.set('t-fu', {
+      id: 't-fu',
+      accountId: 'acct-venue',
+      description: 'FU - Samples',
+      done: 'false',
+    });
+    const actions = tasksForInboundProspectReply({
+      state,
+      account: state.accounts.get('acct-venue'),
+      comm: { direction: 'in', subject: 'Samples?', snippet: 'Can you send samples?' },
+      config,
+    });
+    assert.equal(actions.some((a) => a.description === TASK_FOLLOW_UP), false);
+    assert.equal(actions.some((a) => a.description === TASK_SAMPLES), false);
+  });
+
+  it('does not nudge when the account already has an open FU task', () => {
+    const state = replayCrm([
+      {
+        action: 'create_account',
+        id: 'acct-venue',
+        name: 'Hopkins',
+        status: 'prospect',
+        contactEmail: 'cole@hopkinsbrewing.com',
+        repId: '4569',
+      },
+      {
+        action: 'log_comm',
+        id: 'c-out',
+        accountId: 'acct-venue',
+        type: 'email',
+        date: '2026-12-22',
+        direction: 'out',
+        subject: 'Checking in',
+      },
+      {
+        action: 'create_task',
+        id: 't-fu',
+        accountId: 'acct-venue',
+        description: 'FU on last email',
+        done: 'false',
+      },
+    ]);
+    const nudges = nudgeActions({
+      state, config, now: new Date('2026-12-28T18:00:00Z'),
+    });
+    assert.equal(nudges.length, 0);
   });
 });

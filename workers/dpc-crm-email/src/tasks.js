@@ -8,20 +8,65 @@ export const TASK_FOLLOW_UP = 'Follow up';
 export const TASK_SAMPLES = 'Send samples';
 export const TASK_NUDGE = 'Nudge';
 
-export function taskTypeOf(description) {
-  const text = String(description || '').trim().toLowerCase();
-  if (text === 'follow up' || text.startsWith('follow up')) return TASK_FOLLOW_UP;
-  if (text === 'send samples' || text.startsWith('send samples')) return TASK_SAMPLES;
-  if (text === 'nudge' || text.startsWith('nudge')) return TASK_NUDGE;
+export const TYPE_FOLLOW_UP = 'follow_up';
+export const TYPE_SAMPLES = 'samples';
+export const TYPE_NUDGE = 'nudge';
+
+const FOLLOW_UP_RE = /\b(follow[\s-]?ups?|ffu|fu|hu|check[\s-]?ins?|nudge)\b/i;
+const SAMPLE_RE = /\b(samples?|sample[\s-]?drops?)\b/i;
+
+export function taskTypeOf(taskOrDescription) {
+  if (taskOrDescription && typeof taskOrDescription === 'object') {
+    const tagged = String(taskOrDescription.type || '').trim().toLowerCase();
+    if (tagged === TYPE_FOLLOW_UP || tagged === 'follow-up' || tagged === 'followup') {
+      return TYPE_FOLLOW_UP;
+    }
+    if (tagged === TYPE_SAMPLES || tagged === 'sample') return TYPE_SAMPLES;
+    if (tagged === TYPE_NUDGE) return TYPE_NUDGE;
+    return taskTypeOf(taskOrDescription.description);
+  }
+  const text = String(taskOrDescription || '').trim().toLowerCase();
+  if (!text) return null;
+  // Samples win when both appear ("FU - Samples") so a samples task is not
+  // treated as only a follow-up. Follow-up de-dupe still sees FU separately.
+  if (SAMPLE_RE.test(text) && !FOLLOW_UP_RE.test(text)) return TYPE_SAMPLES;
+  if (FOLLOW_UP_RE.test(text) && SAMPLE_RE.test(text)) return TYPE_SAMPLES;
+  if (SAMPLE_RE.test(text)) return TYPE_SAMPLES;
+  if (/\bnudge\b/i.test(text)) return TYPE_NUDGE;
+  if (FOLLOW_UP_RE.test(text)) return TYPE_FOLLOW_UP;
+  if (text === 'follow up' || text.startsWith('follow up')) return TYPE_FOLLOW_UP;
+  if (text === 'send samples' || text.startsWith('send samples')) return TYPE_SAMPLES;
   return null;
 }
 
+export function taskHasIntent(task, intent) {
+  if (!task) return false;
+  const tagged = String(task.type || '').trim().toLowerCase().replace(/-/g, '_');
+  const text = String(task.description || '');
+  if (intent === TYPE_SAMPLES || intent === TASK_SAMPLES) {
+    return tagged === TYPE_SAMPLES || SAMPLE_RE.test(text);
+  }
+  if (intent === TYPE_NUDGE || intent === TASK_NUDGE) {
+    return tagged === TYPE_NUDGE
+      || tagged === TYPE_FOLLOW_UP
+      || FOLLOW_UP_RE.test(text);
+  }
+  // Follow-up intent: FU / FFU / check in / nudge / follow up, including
+  // mixed names like "FU - Samples".
+  return tagged === TYPE_FOLLOW_UP
+    || tagged === TYPE_NUDGE
+    || FOLLOW_UP_RE.test(text);
+}
+
 export function openTaskOfType(state, accountId, type) {
+  let intent = TYPE_FOLLOW_UP;
+  if (type === TASK_SAMPLES || type === TYPE_SAMPLES) intent = TYPE_SAMPLES;
+  else if (type === TASK_NUDGE || type === TYPE_NUDGE) intent = TYPE_NUDGE;
   const tasks = [...state.tasks.values()];
   return tasks.find((task) => (
     task.accountId === accountId
     && String(task.done) !== 'true'
-    && taskTypeOf(task.description) === type
+    && taskHasIntent(task, intent)
   )) || null;
 }
 
@@ -31,7 +76,7 @@ export function asksForSamples(subject, snippet) {
 }
 
 function createTaskAction({
-  accountId, description, dueDate, priority, repId, nowIso,
+  accountId, description, dueDate, priority, repId, nowIso, type,
 }) {
   return {
     action: 'create_task',
@@ -43,6 +88,7 @@ function createTaskAction({
     done: 'false',
     repId,
     auto: 'true',
+    type,
     timeStamp: nowIso,
   };
 }
@@ -56,7 +102,7 @@ export function tasksForInboundProspectReply({
   const today = denverCalendarDate(now);
   const nowIso = now.toISOString();
 
-  if (!openTaskOfType(state, account.id, TASK_FOLLOW_UP)) {
+  if (!openTaskOfType(state, account.id, TYPE_FOLLOW_UP)) {
     actions.push(createTaskAction({
       accountId: account.id,
       description: TASK_FOLLOW_UP,
@@ -64,11 +110,12 @@ export function tasksForInboundProspectReply({
       priority: 'high',
       repId: config.repId,
       nowIso,
+      type: TYPE_FOLLOW_UP,
     }));
   }
 
   const wantsSamples = asksForSamples(comm.subject, comm.snippet);
-  if (wantsSamples && !openTaskOfType(state, account.id, TASK_SAMPLES)) {
+  if (wantsSamples && !openTaskOfType(state, account.id, TYPE_SAMPLES)) {
     actions.push(createTaskAction({
       accountId: account.id,
       description: TASK_SAMPLES,
@@ -76,10 +123,15 @@ export function tasksForInboundProspectReply({
       priority: 'high',
       repId: config.repId,
       nowIso,
+      type: TYPE_SAMPLES,
     }));
   }
 
-  const nudge = openTaskOfType(state, account.id, TASK_NUDGE);
+  const nudge = [...state.tasks.values()].find((task) => (
+    task.accountId === account.id
+    && String(task.done) !== 'true'
+    && (String(task.type || '') === TYPE_NUDGE || /\bnudge\b/i.test(task.description || ''))
+  ));
   if (nudge) {
     actions.push({
       ...nudge,
@@ -113,7 +165,7 @@ export function nudgeActions({ state, config, now = new Date() }) {
     if (last.direction !== 'out') return;
     const lastDate = last.date || denverCalendarDate(new Date(last.timeStamp || now));
     if (businessDaysBetween(lastDate, today) < 3) return;
-    if (openTaskOfType(state, account.id, TASK_NUDGE)) return;
+    if (openTaskOfType(state, account.id, TYPE_NUDGE)) return;
     actions.push(createTaskAction({
       accountId: account.id,
       description: TASK_NUDGE,
@@ -121,6 +173,7 @@ export function nudgeActions({ state, config, now = new Date() }) {
       priority: 'medium',
       repId: config.repId,
       nowIso,
+      type: TYPE_NUDGE,
     }));
   });
 
