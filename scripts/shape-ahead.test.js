@@ -313,7 +313,18 @@ function runPlanner(logs, deliveryRows) {
     || TRAY_SIZES[sku]
     || 0
   );
+  class PlannerDate extends Date {
+    constructor(...args) {
+      if (args.length === 0) super('2026-12-12T18:00:00Z');
+      else super(...args);
+    }
+
+    static now() {
+      return Date.parse('2026-12-12T18:00:00Z');
+    }
+  }
   const sandbox = {
+    Date: PlannerDate,
     dipPlanCache: new Map(),
     closedDayNotices: [],
     allDeliveries,

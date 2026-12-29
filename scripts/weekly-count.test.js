@@ -13,6 +13,9 @@ import {
   spellCount,
   weeklyCountProgress,
   weeklyCountSnapshot,
+  alreadyLoadedIdsFromLogs,
+  collapsedWeeklyCountLabel,
+  deliveriesNearCountDate,
 } from './weekly-count.js';
 
 describe('weekly count day', () => {
@@ -91,6 +94,85 @@ describe('production page wiring', () => {
     assert.equal(page.includes('discard or use today'), false);
     assert.match(page, /planner-alerts.js/);
     assert.match(page, /weekly-count.js/);
+  });
+});
+
+describe('count day staff screen', () => {
+  const page = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
+  const staff = page.slice(
+    page.indexOf('function renderStaffDay'),
+    page.indexOf('function renderWorkerDayView'),
+  );
+  const countFn = page.slice(
+    page.indexOf('function renderAlreadyLoadedList'),
+    page.indexOf('function extrasFor'),
+  );
+
+  it('always renders the Today dough list on the count day', () => {
+    assert.match(staff, /Hoy/);
+    assert.match(staff, /Today/);
+    assert.match(staff, /Ingredientes de hoy/);
+    assert.match(staff, /countBlock/);
+    const oldOnlyCount = ['$', '{banners}', '$', '{countCard}'].join('');
+    assert.equal(staff.includes(oldOnlyCount), false);
+    assert.equal(page.includes("See today's dough"), false);
+    assert.equal(page.includes('Ver la masa de hoy'), false);
+  });
+
+  it('collapses the count card without hiding the dough list', () => {
+    assert.match(countFn, /Ocultar conteo/);
+    assert.match(countFn, /Hide count/);
+    assert.match(page, /collapsedWeeklyCountLabel/);
+    assert.match(staff, /weeklyCountHidden \? renderWeeklyCountCollapsed/);
+    assert.equal(collapsedWeeklyCountLabel(4, 'es'), 'Conteo de la semana · faltan 4');
+    assert.equal(collapsedWeeklyCountLabel(4, 'en'), 'Weekly count · 4 left');
+  });
+
+  it('lists already-loaded deliveries on the weekly count card', () => {
+    assert.match(countFn, /Ya cargado, no en el conteo/);
+    assert.match(countFn, /Already loaded, not in count/);
+    assert.match(page, /weekly_count_loaded/);
+    assert.match(page, /countedAt/);
+  });
+
+  it('leaves the bake staff screen unchanged', () => {
+    const bake = staff.slice(staff.indexOf('Hornear hoy'));
+    assert.match(bake, /Bake today/);
+    assert.match(bake, /Pedidos de hoy/);
+    assert.equal(bake.includes('renderWeeklyCount'), false);
+    assert.equal(bake.includes('Ocultar conteo'), false);
+  });
+
+  it('keeps already-loaded ids and nearby deliveries in the two-day window', () => {
+    assert.deepEqual(alreadyLoadedIdsFromLogs([
+      {
+        action: 'weekly_count_loaded',
+        date: '2026-12-29',
+        alreadyLoadedIds: '["a"]',
+        timeStamp: '2026-12-29T16:00:00.000Z',
+      },
+      {
+        action: 'weekly_count_loaded',
+        date: '2026-12-29',
+        alreadyLoadedIds: '["a","b"]',
+        timeStamp: '2026-12-29T16:05:00.000Z',
+      },
+    ], '2026-12-29'), ['a', 'b']);
+    const nearby = deliveriesNearCountDate([
+      {
+        deliveryId: 'in', date: '2026-12-30', status: 'scheduled', customer: 'A',
+      },
+      {
+        deliveryId: 'edge', date: '2026-12-31', status: 'scheduled', customer: 'B',
+      },
+      {
+        deliveryId: 'out', date: '2027-01-01', status: 'scheduled', customer: 'C',
+      },
+      {
+        deliveryId: 'cancel', date: '2026-12-29', status: 'cancelled', customer: 'D',
+      },
+    ], '2026-12-29', 2);
+    assert.deepEqual(nearby.map((row) => row.deliveryId), ['in', 'edge']);
   });
 });
 

@@ -9,7 +9,9 @@
 // enter counts.
 
 import { addCalendarDays, mondayOf, weekdayOf } from './boh-tasks.js';
-import { CASE_SIZES, DIP_CONFIG } from './inventory.js';
+import { CASE_SIZES, DIP_CONFIG, parseAlreadyLoadedIds } from './inventory.js';
+
+export { parseAlreadyLoadedIds };
 
 // 0 Sunday … 6 Saturday. Tuesday is Gisela's default until a shift list exists.
 export const WEEKLY_COUNT_DEFAULT_WEEKDAY = 2;
@@ -210,4 +212,62 @@ export function weeklyCountSnapshot({
     frozen: Math.max(0, Math.round(Number(frozen) || 0)),
     onHand: 0,
   };
+}
+
+export function alreadyLoadedIdsFromLogs(logs, countDate) {
+  let ids = [];
+  (Array.isArray(logs) ? logs : [])
+    .slice()
+    .sort((a, b) => String((a && a.timeStamp) || '').localeCompare(String((b && b.timeStamp) || '')))
+    .forEach((row) => {
+      if (!row || String(row.date || '') !== String(countDate || '')) return;
+      if (row.action !== 'weekly_count' && row.action !== 'weekly_count_loaded'
+        && row.action !== 'inventory') return;
+      if (Object.prototype.hasOwnProperty.call(row, 'alreadyLoadedIds')) {
+        ids = parseAlreadyLoadedIds(row.alreadyLoadedIds);
+      }
+    });
+  return ids;
+}
+
+export function countedAtFromLogs(logs, countDate) {
+  let countedAt = '';
+  (Array.isArray(logs) ? logs : []).forEach((row) => {
+    if (!row || String(row.date || '') !== String(countDate || '')) return;
+    if (row.action !== 'weekly_count' && row.action !== 'weekly_count_loaded'
+      && row.action !== 'inventory') return;
+    const ts = String(row.countedAt || '');
+    if (ts && (!countedAt || ts < countedAt)) countedAt = ts;
+  });
+  return countedAt;
+}
+
+function calendarDaysApart(a, b) {
+  const left = Date.parse(`${a}T00:00:00Z`);
+  const right = Date.parse(`${b}T00:00:00Z`);
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return Infinity;
+  return Math.abs(Math.round((left - right) / 86400000));
+}
+
+// Open deliveries the crew can mark as already on the truck. Window is
+// two calendar days on either side of the count date.
+export function deliveriesNearCountDate(deliveries, countDate, windowDays = 2) {
+  return (Array.isArray(deliveries) ? deliveries : [])
+    .filter((delivery) => {
+      // Resolved planner rows use _deleted for confirmed-then-cancelled ghosts.
+      // eslint-disable-next-line no-underscore-dangle
+      if (!delivery || delivery._deleted) return false;
+      if (delivery.status === 'cancelled') return false;
+      if (!delivery.date || !countDate) return false;
+      return calendarDaysApart(delivery.date, countDate) <= windowDays;
+    })
+    .slice()
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))
+      || String(a.customer || '').localeCompare(String(b.customer || '')));
+}
+
+export function collapsedWeeklyCountLabel(pendingCount, lang = 'es') {
+  const n = Math.max(0, Math.round(Number(pendingCount) || 0));
+  if (lang === 'en') return `Weekly count · ${n} left`;
+  return `Conteo de la semana · faltan ${n}`;
 }
