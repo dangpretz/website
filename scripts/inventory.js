@@ -429,7 +429,7 @@ const PLANNER_EDIT_FIELDS = new Set([
 // Computed while rendering. Never written back to the log.
 const PLANNER_RESOLVED_FIELDS = new Set([
   'confirmation', 'barcodes', '_coverage', '_aliases', '_shapeOnly',
-  '_deleted', '_confirmedAt',
+  '_deleted', '_confirmedAt', '_scannedAt',
 ]);
 
 /**
@@ -975,6 +975,9 @@ export function makeSkuMeta(skuConfig = {}) {
 export function resolveDeliveries(logs, options = {}) {
   const { shapeOnlyEnabled = false, skuConfig = {} } = options;
   const byId = {};
+  // Earliest barcode-save time per delivery. A scan can land before the
+  // create row, so collect these separately and attach them at the end.
+  const scannedAt = {};
   if (!Array.isArray(logs)) return [];
   logs.forEach((row, idx) => {
     const id = row.deliveryId || `legacy-${idx}`;
@@ -992,7 +995,11 @@ export function resolveDeliveries(logs, options = {}) {
       delete byId[id];
       return;
     }
-    if (row.action === 'barcodes') return;
+    if (row.action === 'barcodes') {
+      const ts = row.timeStamp || '';
+      if (ts && (!scannedAt[id] || ts < scannedAt[id])) scannedAt[id] = ts;
+      return;
+    }
     if (row.action === 'note') {
       // A note row carries only { deliveryId, deliveryNote } — no date, no
       // lineItems. Without this branch it falls through to the generic
@@ -1033,9 +1040,13 @@ export function resolveDeliveries(logs, options = {}) {
         byId[id].status = prev.status;
         byId[id]._confirmedAt = prev._confirmedAt;
       }
+      if (prev && prev._scannedAt) byId[id]._scannedAt = prev._scannedAt;
       return;
     }
     byId[id] = { ...row, deliveryId: id, status: row.status || 'scheduled' };
+  });
+  Object.entries(scannedAt).forEach(([id, ts]) => {
+    if (byId[id]) byId[id]._scannedAt = ts;
   });
   const out = Object.values(byId);
   if (shapeOnlyEnabled) {
@@ -1327,9 +1338,82 @@ function parseSnapshotList(row) {
   }
 }
 
+export function parseAlreadyLoadedIds(value) {
+  if (Array.isArray(value)) return value.map((id) => String(id || '').trim()).filter(Boolean);
+  if (value == null || value === '') return [];
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        return parsed.map((id) => String(id || '').trim()).filter(Boolean);
+      }
+    } catch (err) {
+      return value.split(',').map((id) => id.trim()).filter(Boolean);
+    }
+  }
+  return [];
+}
+
+// One-time, idempotent backfill for the 2026-12-21 count. The physical
+// count was 17:39 America/Denver; the save landed at 20:43. Every delivery
+// dated 12/21 or 12/22 was already on truck #18140, including orders moved
+// from 12/21 to 12/22 and Sysco. Keyed by count date so replaying logs
+// never deducts those orders twice. Does not edit planner or BUFFER rows.
+export const COUNT_ALREADY_LOADED_BACKFILL = {
+  '2026-12-21': {
+    countedAt: '2026-12-22T00:39:00.000Z',
+    deliveryDates: ['2026-12-21', '2026-12-22'],
+  },
+};
+
+function countMetaByDate(productionLogs) {
+  const meta = {};
+  const touch = (date) => {
+    if (!date) return null;
+    if (!meta[date]) meta[date] = { countedAt: '', alreadyLoadedIds: new Set() };
+    return meta[date];
+  };
+  (productionLogs || [])
+    .slice()
+    .sort((a, b) => String((a && a.timeStamp) || '').localeCompare(String((b && b.timeStamp) || '')))
+    .forEach((row) => {
+      if (!row) return;
+      if (row.action !== 'inventory' && row.action !== 'weekly_count'
+        && row.action !== 'weekly_count_loaded') return;
+      const date = row.date || (row.timeStamp ? String(row.timeStamp).slice(0, 10) : '');
+      const bucket = touch(date);
+      if (!bucket) return;
+      const countedAt = String(row.countedAt || '');
+      if (countedAt && (!bucket.countedAt || countedAt < bucket.countedAt)) {
+        bucket.countedAt = countedAt;
+      }
+      if (Object.prototype.hasOwnProperty.call(row, 'alreadyLoadedIds')) {
+        bucket.alreadyLoadedIds = new Set(parseAlreadyLoadedIds(row.alreadyLoadedIds));
+      }
+    });
+  Object.entries(COUNT_ALREADY_LOADED_BACKFILL).forEach(([date, spec]) => {
+    const bucket = touch(date);
+    if (!bucket || !spec) return;
+    if (spec.countedAt) bucket.countedAt = spec.countedAt;
+  });
+  return meta;
+}
+
+function attachCountMeta(base, metaByDate) {
+  const meta = (metaByDate && metaByDate[base.countDate]) || null;
+  const backfill = COUNT_ALREADY_LOADED_BACKFILL[base.countDate];
+  return {
+    ...base,
+    countedAt: (meta && meta.countedAt) || base.countedAt || '',
+    alreadyLoadedIds: meta ? [...meta.alreadyLoadedIds] : parseAlreadyLoadedIds(base.alreadyLoadedIds),
+    alreadyLoadedDates: (backfill && backfill.deliveryDates) || [],
+  };
+}
+
 // One row per SKU. A later count that repeats the same dough number keeps
 // the earlier age. A changed number, or a first count, dates the dough then.
 function buildCountBaselines(productionLogs, skuAliases) {
+  const metaByDate = countMetaByDate(productionLogs);
   const rows = (productionLogs || [])
     .filter((row) => row && (row.action === 'inventory' || row.action === 'weekly_count'))
     .slice()
@@ -1346,14 +1430,16 @@ function buildCountBaselines(productionLogs, skuAliases) {
       const oh = Math.round(Number(sn.onHand) || 0);
       const prev = bySku[key];
       const sameDough = !!(prev && prev.coldFerment === cf);
-      bySku[key] = {
+      bySku[key] = attachCountMeta({
         coldFerment: cf,
         frozen: fr,
         onHand: oh,
         countTs: ts,
         countDate: date,
+        countedAt: row.countedAt || '',
+        alreadyLoadedIds: row.alreadyLoadedIds || [],
         ageTs: sameDough ? prev.ageTs : (ts || new Date(0).toISOString()),
-      };
+      }, metaByDate);
     });
   });
   return bySku;
@@ -1401,19 +1487,41 @@ function countedBefore(baselines, key, ts) {
   return String(ts || '') <= base.countTs;
 }
 
-// Same include rule as before, but per item, so a one-SKU count does not
-// throw away every other item's logs. A count still clears that item's
-// ship-out tab: earlier ship-outs are not applied again.
+function deliveryGoneAt(delivery) {
+  const confirmed = String((delivery && delivery._confirmedAt) || '');
+  const scanned = String((delivery && delivery._scannedAt) || '');
+  if (confirmed && scanned) return confirmed < scanned ? confirmed : scanned;
+  return confirmed || scanned || '';
+}
+
+function deliveryAlreadyLoaded(delivery, base) {
+  if (!delivery || !base) return false;
+  const ids = parseAlreadyLoadedIds(base.alreadyLoadedIds);
+  if (delivery.deliveryId && ids.includes(String(delivery.deliveryId))) return true;
+  const dates = Array.isArray(base.alreadyLoadedDates) ? base.alreadyLoadedDates : [];
+  return !!(delivery.date && dates.includes(delivery.date));
+}
+
+// Per item, so a one-SKU count does not throw away every other item's logs.
+// A confirmed order leaves stock only when it was confirmed or barcode-
+// scanned AFTER the physical count. Anything that left between the physical
+// count and the save was already loaded, so it is not deducted again.
+// alreadyLoadedIds and the 2026-12-21 date backfill skip the deduction even
+// when the confirm landed later. Deliveries dated before the count stay skipped.
 function deliveryApplies(delivery, base) {
   if (!delivery || !['delivered', 'picked_up'].includes(delivery.status)) return false;
   if (!base || !base.countTs) return true;
+  if (deliveryAlreadyLoaded(delivery, base)) return false;
   const { countDate = '', countTs } = base;
-  if (!delivery.date || !countDate) {
-    return !!(delivery._confirmedAt && delivery._confirmedAt > countTs);
+  if (delivery.date && countDate && delivery.date < countDate) return false;
+  const goneAt = deliveryGoneAt(delivery);
+  const physicalTs = base.countedAt || countTs;
+  if (!goneAt) {
+    if (!delivery.date || !countDate) return false;
+    return delivery.date > countDate;
   }
-  if (delivery.date > countDate) return true;
-  if (delivery.date < countDate) return false;
-  return !!(delivery._confirmedAt && delivery._confirmedAt > countTs);
+  if (base.countedAt && goneAt > base.countedAt && goneAt <= countTs) return false;
+  return goneAt > physicalTs;
 }
 
 function takeBucket(map, key, remaining) {
@@ -1470,15 +1578,16 @@ export function getInventoryReport(args) {
       ...Object.keys(inv.frozen || {}),
       ...Object.keys(inv.onHand || {}),
     ]);
+    const metaByDate = countMetaByDate(productionLogs);
     names.forEach((sku) => {
-      baselines[sku] = {
+      baselines[sku] = attachCountMeta({
         coldFerment: Math.round(Number(inv.coldFerment?.[sku]) || 0),
         frozen: Math.round(Number(inv.frozen?.[sku]) || 0),
         onHand: Math.round(Number(inv.onHand?.[sku]) || 0),
         countTs: passedSnapshotTs,
         countDate,
         ageTs: passedSnapshotTs || new Date(0).toISOString(),
-      };
+      }, metaByDate);
     });
   }
 
@@ -1598,9 +1707,13 @@ export function getInventoryReport(args) {
         const base = baselines[key];
         if (!deliveryApplies(delivery, base)) {
           if (!skipReason) {
-            skipReason = base && base.countDate && delivery.date && delivery.date < base.countDate
-              ? `delivery date ${delivery.date} < count date ${base.countDate} (count already excludes)`
-              : `confirmedAt ${delivery._confirmedAt || '(none)'} ≤ count`;
+            if (deliveryAlreadyLoaded(delivery, base)) {
+              skipReason = 'already loaded, not in count';
+            } else if (base && base.countDate && delivery.date && delivery.date < base.countDate) {
+              skipReason = `delivery date ${delivery.date} < count date ${base.countDate} (count already excludes)`;
+            } else {
+              skipReason = `confirmedAt ${delivery._confirmedAt || delivery._scannedAt || '(none)'} ≤ count`;
+            }
           }
           itemTrail.push({
             sku: key, qty, fromOh: 0, fromCf: 0, fromFr: 0, shortage: 0, applied: false,
