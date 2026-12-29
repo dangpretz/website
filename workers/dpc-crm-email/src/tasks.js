@@ -2,6 +2,7 @@ import { SAMPLE_KEYWORDS } from './config.js';
 import {
   addBusinessDays, businessDaysBetween, denverCalendarDate, nextBusinessDay,
 } from './dates.js';
+import { HOLD_AUTO_TASK_INTENTS } from './intent.js';
 import { genId } from './parse.js';
 
 export const TASK_FOLLOW_UP = 'Follow up';
@@ -99,6 +100,7 @@ export function tasksForInboundProspectReply({
   const actions = [];
   if (!account || account.status !== 'prospect') return actions;
   if (comm.direction !== 'in') return actions;
+  if (HOLD_AUTO_TASK_INTENTS.has(comm.intent)) return actions;
   const today = denverCalendarDate(now);
   const nowIso = now.toISOString();
 

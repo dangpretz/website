@@ -32,6 +32,8 @@ describe('skip rules', () => {
 
   it('skips auto-replies and no-reply senders', () => {
     assert.equal(reasonFor({
+      subject: 'Delivery receipt',
+      snippet: 'Thanks, this is an automatic response.',
       extraHeaders: [{ name: 'Auto-Submitted', value: 'auto-replied' }],
     }), 'auto-reply');
     assert.equal(reasonFor({

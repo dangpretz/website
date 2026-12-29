@@ -17,6 +17,7 @@ import {
   parseForwardedOriginal,
   snippet200,
 } from './parse.js';
+import { classifyReplyIntent, intentLogFields } from './intent.js';
 import { skipReason } from './skip.js';
 import { tasksForInboundProspectReply } from './tasks.js';
 
@@ -170,6 +171,15 @@ export function processMessage({
     repId: config.repId,
     timeStamp: nowIso,
   };
+  if (direction === 'in') {
+    const classified = classifyReplyIntent({
+      subject: message.subject,
+      snippet: message.snippet,
+      body: message.bodyText,
+      today: comm.date,
+    });
+    Object.assign(comm, intentLogFields(classified));
+  }
   actions.push(comm);
 
   const nextState = applyProposed({

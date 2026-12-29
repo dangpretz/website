@@ -1,3 +1,4 @@
+import { looksLikeOutOfOffice } from './intent.js';
 import { emailDomain, isNoReplyAddress, normalizeEmail } from './parse.js';
 import { outsideParties } from './match.js';
 
@@ -30,10 +31,11 @@ export function skipReason(message, config, matchedAccount) {
   const precedence = String(headers.precedence || '').toLowerCase();
   if (['bulk', 'list', 'junk'].includes(precedence)) return 'newsletter';
 
+  const ooo = looksLikeOutOfOffice(message.subject, message.snippet, '');
   const autoSubmitted = String(headers['auto-submitted'] || '').toLowerCase();
-  if (autoSubmitted && autoSubmitted !== 'no') return 'auto-reply';
-  if (headers['x-autoreply'] || headers['x-auto-response-suppress']) return 'auto-reply';
-  if (/^\s*(auto(matic)?\s*(reply|response)|out of office)\b/i.test(message.subject || '')) {
+  if (!ooo && autoSubmitted && autoSubmitted !== 'no') return 'auto-reply';
+  if (!ooo && (headers['x-autoreply'] || headers['x-auto-response-suppress'])) return 'auto-reply';
+  if (!ooo && /^\s*(auto(matic)?\s*(reply|response)|out of office)\b/i.test(message.subject || '')) {
     return 'auto-reply';
   }
 

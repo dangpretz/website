@@ -172,6 +172,14 @@ Only after the review week:
 
 To go back to dry-run, set `LOG_ONLY = "true"` and redeploy.
 
+## Reply intent
+
+Inbound mail is classified with keywords in `src/intent.js`. First match wins: unsubscribe/stop, out-of-office, not interested, referral, not now, samples, pricing, interested. Dates such as “check back in March” or “away until January 5” become `suggestedFollowUpDate`. A referral like “talk to Jane, jane@x.com” stores `referralName` and `referralEmail`.
+
+Those values are written on the `log_comm` row (`intent`, `suggestedStage`, `scoreBump`, and the date/referral fields). The worker does not change the account stage. The CRM shows a one-click accept chip once Sales CRM v1.14 is live. `LOG_ONLY` and `CRM_WRITES_ENABLED` still decide whether the row is only reviewed or appended.
+
+Out-of-office replies are logged so the return date can be suggested. Other auto-replies stay skipped.
+
 ## Ongoing behavior
 
 - Cron: every 10 minutes.
