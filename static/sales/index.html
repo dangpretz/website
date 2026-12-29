@@ -116,6 +116,10 @@ body{font-family:'Manrope',system-ui,sans-serif;font-size:14px;color:var(--text)
 .bulk-bar.show{display:flex}
 .quick-log{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 16px}
 .review-box{background:#fff7ed;border:1px solid #fdba74;border-radius:var(--radius);padding:12px 14px;margin-bottom:14px}
+.score-chip{display:inline-block;background:#e0e7ff;color:#3730a3;border-radius:12px;padding:2px 8px;margin:2px;font-size:11px;font-weight:700}
+.tour-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:80;display:flex;align-items:center;justify-content:center;padding:16px}
+.tour-card{background:#fff;border-radius:10px;max-width:480px;width:100%;padding:22px;box-shadow:0 8px 30px rgba(0,0,0,.2)}
+.help-btn{background:none;border:1px solid #555;color:#fff;border-radius:50%;width:28px;height:28px;cursor:pointer;font-weight:800}
 
 /* ── Tables ── */
 .tbl{width:100%;border-collapse:collapse;font-size:13px}
@@ -352,6 +356,10 @@ textarea{resize:vertical;min-height:70px}
     <div class="sidebar-footer">
       <div class="identity-badge" id="identity-badge"></div>
       <button id="logout-btn">Log Out</button>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+        <button class="help-btn" id="help-btn" title="Help and What’s new">?</button>
+        <a href="./help.html" style="color:#ccc;font-size:12px">Help page</a>
+      </div>
       <div class="crm-version"></div>
     </div>
   </nav>
@@ -588,6 +596,18 @@ textarea{resize:vertical;min-height:70px}
         <div class="form-group"><label>Email</label><input id="acct-email" type="email" placeholder="jane@example.com"></div>
       </div>
       <div class="form-group"><label>Address</label><input id="acct-address" placeholder="123 Main St, City, ST 00000"></div>
+      <div class="form-row">
+        <div class="form-group"><label>Venue type</label><select id="acct-venue"></select></div>
+        <div class="form-group"><label>Est. volume</label>
+          <select id="acct-volume"><option value="">Guess</option><option value="S">S</option><option value="M">M</option><option value="L">L</option></select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Local override</label>
+          <select id="acct-local"><option value="">Auto from address</option><option value="local">Local</option><option value="nonlocal">Non-local</option></select>
+        </div>
+        <div class="form-group"><label>Upcoming event</label><input id="acct-event" type="date"></div>
+      </div>
       <div class="form-row">
         <div class="form-group"><label>Status *</label>
           <select id="acct-status">
@@ -960,6 +980,19 @@ import {
   missingContactFields, findDuplicateAccounts, todayQueue, accountsSuggestedActive,
   sampleBoard, preserveAccountNotes, originalDueDate, snoozeCount, snoozeDueDate,
 } from '../../scripts/sales-crm-workbench.js';
+import {
+  VENUE_TYPES, guessVenueType, scoreAccount, hotLeads,
+} from '../../scripts/sales-crm-score.js';
+import {
+  sampleFollowupTask, hasOpenSampleFollowup, deliveryNotesSamples,
+  activeCareFlags, pendingReplySuggestions,
+} from '../../scripts/sales-crm-care.js';
+import {
+  TEMPLATE_INTENTS, loadTemplates, saveTemplates,
+} from '../../scripts/sales-crm-templates.js';
+import {
+  TOUR_STEPS, hasSeenTour, markTourSeen,
+} from '../../scripts/sales-crm-tour.js';
 
 // ── Config ──────────────────────────────────────────────────────────────────
 const LOG_PATH = '/dangpretz/sales-crm';
@@ -970,7 +1003,7 @@ const PRICING_LOG_PATH = '/dangpretz/commissions-config';
 const DELIVERY_LOG_PATH = '/dangpretz/delivery-planner';
 // Bump on every release — shown on the sidebar and Settings → About so a stale
 // browser-cached copy of this page is easy to spot.
-const CRM_VERSION = 'v1.12';
+const CRM_VERSION = 'v1.14';
 document.querySelectorAll('.crm-version').forEach(el => { el.textContent = CRM_VERSION; });
 const RISK_KEY = 'crm-risk-days';
 const REP_COLORS = [
@@ -1261,6 +1294,9 @@ function showApp() {
   }
   updateDriveAuthUI();
   navigate(currentRepId === 'admin' ? 'dashboard' : 'today');
+  document.getElementById('help-btn')?.addEventListener('click', () => openTour(true));
+  if (!hasSeenTour(CRM_VERSION, currentRepId)) openTour(false);
+  scanPlannerSampleFollowups();
 }
 
 function applyLogs(logs) {
@@ -1286,6 +1322,9 @@ function applyLogs(logs) {
       STATE.tasks.set(row.id, merged);
     } else if (action === 'log_comm') {
       if (!STATE.comms.find(c => c.id === row.id)) STATE.comms.push(row);
+    } else if (action === 'accept_suggestion') {
+      const comm = STATE.comms.find(c => c.id === row.commId);
+      if (comm) comm.suggestionAccepted = 'true';
     } else if (action === 'log_order') {
       if (!STATE.orders.find(o => o.id === row.id)) STATE.orders.push(row);
     } else if (action === 'log_sample') {
@@ -1946,7 +1985,7 @@ function renderAccountDetail(id) {
       <div>
         <h1 style="font-size:24px;font-weight:800;margin-bottom:6px">${esc(a.name)}</h1>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          ${segBadge(a.segment)} ${statusBadge(a.status)}
+          ${segBadge(a.segment)} ${statusBadge(a.status)} ${scoreBadge(a)}
           ${repLabel ? `<span style="font-size:12px;color:var(--gray-3);font-weight:600">· ${esc(repLabel)}</span>` : ''}
         </div>
       </div>
@@ -3033,6 +3072,11 @@ function renderSettings() {
       </div>
     </div>` : ''}
     <div class="settings-section">
+      <h2>Reply templates</h2>
+      <div class="form-hint" style="margin-bottom:12px">Starting points only. Copy into Gmail and answer the prospect’s actual question. The CRM never sends email. Do not offer bites. Approved points: DPC is an approved Sysco supplier; ask them to introduce DPC to their distributor rep so samples can be coordinated with that rep; offer a short call about what makes DPC different and how other venues are doing.</div>
+      <div id="template-list"></div>
+    </div>
+    <div class="settings-section">
       <h2>About</h2>
       <div style="font-size:13px;color:var(--text2);line-height:1.8">
         <div>DPC Sales CRM · ${CRM_VERSION}</div>
@@ -3041,6 +3085,7 @@ function renderSettings() {
       </div>
     </div>`;
 
+  renderTemplateEditors();
   document.getElementById('save-risk-btn').addEventListener('click', () => {
     const v = document.getElementById('risk-days-input').value;
     if (v && Number(v) > 0) { localStorage.setItem(RISK_KEY, v); toast('At-risk threshold saved.'); }
@@ -3124,9 +3169,11 @@ function openAccountModal(id = null) {
     document.getElementById('acct-address').value = a.address||'';
     document.getElementById('acct-status').value = canonicalStage(a.status||'prospect');
     document.getElementById('acct-followup').value = a.nextFollowUp||'';
+    fillVenueFields(a);
   } else {
     document.getElementById('modal-account').querySelectorAll('input,select,textarea').forEach(el => { if (el.id !== 'acct-id') el.value = ''; });
     document.getElementById('acct-status').value = 'prospect';
+    fillVenueFields({});
   }
   openModal('modal-account');
 }
@@ -3199,6 +3246,10 @@ async function saveAccount(data) {
     contactTitle:data.contactTitle||'', contactPhone:data.contactPhone||'', contactEmail:data.contactEmail||'',
     address:data.address||'', status:data.status, notes: preserveAccountNotes(existing, data.notes), nextFollowUp:data.nextFollowUp||'',
     lostReason: data.lostReason != null ? data.lostReason : (existing?.lostReason || ''),
+    venueType: data.venueType != null ? data.venueType : (existing?.venueType || ''),
+    estVolume: data.estVolume != null ? data.estVolume : (existing?.estVolume || ''),
+    localOverride: data.localOverride != null ? data.localOverride : (existing?.localOverride || ''),
+    eventDate: data.eventDate != null ? data.eventDate : (existing?.eventDate || ''),
     repId: action === 'create_account' ? currentRepId : (existing?.repId || currentRepId),
     timeStamp: new Date().toISOString() };
   await appendLog(LOG_PATH, entry);
@@ -3292,6 +3343,7 @@ async function logSample(data) {
     repId:currentRepId, timeStamp: new Date().toISOString() };
   await appendLog(LOG_PATH, entry);
   STATE.samples.push(entry);
+  await ensureSampleFollowup(data.accountId, data.dateSent || today());
 }
 
 // ── Form submissions ──────────────────────────────────────────────────────────
@@ -3330,6 +3382,10 @@ async function submitAccountForm() {
       address: document.getElementById('acct-address').value.trim(),
       nextFollowUp: document.getElementById('acct-followup').value,
       notes: editId ? (STATE.accounts.get(editId)?.notes) : '',
+      venueType: document.getElementById('acct-venue').value,
+      estVolume: document.getElementById('acct-volume').value,
+      localOverride: document.getElementById('acct-local').value,
+      eventDate: document.getElementById('acct-event').value,
     });
     closeModal('modal-account');
     toast('Account saved.');
@@ -4000,6 +4056,7 @@ async function quickLog(accountId, type) {
       await logSample({
         accountId, product: note || 'Sample drop', quantity: '', dateSent: today(), outcome: outcome || 'pending',
       });
+      await ensureSampleFollowup(accountId, today());
     }
     toast(label + ' logged.');
     if (currentView === 'account-detail') renderAccountDetail(accountId);
@@ -4021,6 +4078,31 @@ async function markSuggestedActive() {
   } catch (e) { toast('Could not mark Active: ' + e.message); }
 }
 
+function accountScore(account) {
+  return scoreAccount(account, { comms: STATE.comms, today: today() });
+}
+
+function scoreBadge(account) {
+  const scored = accountScore(account);
+  return `<span class="score-chip" title="${esc(scored.chips.join(' · '))}">Score ${scored.score}</span>`;
+}
+
+function sortByScore(items, accountIdOf) {
+  return items.slice().sort((a, b) => {
+    const aa = STATE.accounts.get(accountIdOf(a));
+    const bb = STATE.accounts.get(accountIdOf(b));
+    const sa = aa ? accountScore(aa).score : 0;
+    const sb = bb ? accountScore(bb).score : 0;
+    return sb - sa;
+  });
+}
+
+function deliveriesForAccount(account) {
+  const key = normalizeCustomerName(account.name || '');
+  return (deliveries || []).filter(d => normalizeCustomerName(d.customer || '') === key
+    || String(d.customer || '').trim().toLowerCase() === String(account.name || '').trim().toLowerCase());
+}
+
 function renderToday() {
   const queue = todayQueue({
     accounts: STATE.accounts,
@@ -4030,6 +4112,17 @@ function renderToday() {
     repId: currentRepId,
     isAdmin: currentRepId === 'admin',
   });
+  queue.overdue = sortByScore(queue.overdue, t => t.accountId);
+  queue.dueToday = sortByScore(queue.dueToday, t => t.accountId);
+  queue.stale = queue.stale.slice().sort((a, b) => accountScore(b).score - accountScore(a).score);
+  const hot = hotLeads(STATE.accounts, STATE.comms, {
+    today: today(), repId: currentRepId, isAdmin: currentRepId === 'admin',
+  });
+  const suggestions = pendingReplySuggestions(STATE.comms, {
+    repId: currentRepId, isAdmin: currentRepId === 'admin', accounts: STATE.accounts,
+  });
+  const care = [...STATE.accounts.values()].flatMap(a => activeCareFlags(a, deliveriesForAccount(a), today())
+    .map(flag => ({ account: a, flag })));
   const taskRow = (t, overdue) => {
     const acct = STATE.accounts.get(t.accountId);
     const orig = originalDueDate(t);
@@ -4037,7 +4130,7 @@ function renderToday() {
     return `<div class="today-task">
       <div style="flex:1;min-width:180px">
         <div style="font-weight:700">${esc(t.description)}</div>
-        <div style="font-size:12px;color:var(--gray-3)">${acct ? esc(acct.name) : 'No account'} · due ${fmtDate(t.dueDate)}${orig && orig !== t.dueDate ? ` · original ${fmtDate(orig)}` : ''}${snoozes ? ` · snoozed ${snoozes}×` : ''}</div>
+        <div style="font-size:12px;color:var(--gray-3)">${acct ? esc(acct.name) : 'No account'} · due ${fmtDate(t.dueDate)}${orig && orig !== t.dueDate ? ` · original ${fmtDate(orig)}` : ''}${snoozes ? ` · snoozed ${snoozes}×` : ''}${acct ? ` · score ${accountScore(acct).score}` : ''}</div>
       </div>
       <div class="today-actions">
         <button class="btn btn-outline btn-sm" data-today-done="${t.id}">Done</button>
@@ -4050,6 +4143,30 @@ function renderToday() {
     </div>`;
   };
   document.getElementById('today-content').innerHTML = `
+    <div class="card"><div class="card-header">Hot leads</div><div class="card-body" style="padding:8px 20px">
+      ${hot.length ? hot.map(row => `<div class="stale-row">
+        <div style="flex:1;font-weight:700;cursor:pointer" data-nav-account="${row.account.id}">${esc(row.account.name)}</div>
+        <span class="score-chip">Score ${row.score}</span>
+        ${row.chips.slice(0, 4).map(c => `<span class="score-chip">${esc(c)}</span>`).join('')}
+      </div>`).join('') : '<div class="empty">No hot leads yet.</div>'}
+    </div></div>
+    ${suggestions.length ? `<div class="card"><div class="card-header">Reply suggestions</div><div class="card-body" style="padding:8px 20px">
+      ${suggestions.map(c => {
+        const acct = STATE.accounts.get(c.accountId);
+        return `<div class="stale-row">
+          <div style="flex:1"><strong>${acct ? esc(acct.name) : 'Account'}</strong> · ${esc(c.intent)}${c.suggestedStage ? ` · suggest ${esc(c.suggestedStage)}` : ''}</div>
+          <button class="btn btn-red btn-sm" data-accept-suggestion="${c.id}">Accept</button>
+          <button class="btn btn-outline btn-sm" data-dismiss-suggestion="${c.id}">Dismiss</button>
+        </div>`;
+      }).join('')}
+    </div></div>` : ''}
+    ${care.length ? `<div class="card"><div class="card-header">Active customer care</div><div class="card-body" style="padding:8px 20px">
+      ${care.map(row => `<div class="stale-row">
+        <div style="flex:1;font-weight:700;cursor:pointer" data-nav-account="${row.account.id}">${esc(row.account.name)}</div>
+        <span class="score-chip">${esc(row.flag.label)}</span>
+        <span style="font-size:12px;color:var(--gray-3)">${esc(row.flag.detail)}</span>
+      </div>`).join('')}
+    </div></div>` : ''}
     <div class="stat-grid">
       <div class="stat-card"><div class="stat-card-label">Overdue</div><div class="stat-card-value ${queue.counts.overdue?'red':''}">${queue.counts.overdue}</div></div>
       <div class="stat-card"><div class="stat-card-label">Due today</div><div class="stat-card-value">${queue.counts.dueToday}</div></div>
@@ -4066,6 +4183,7 @@ function renderToday() {
       ${queue.stale.length ? queue.stale.map(a => `<div class="stale-row">
         <div style="flex:1;font-weight:700;cursor:pointer" data-nav-account="${a.id}">${esc(a.name)}</div>
         ${statusBadge(a.status)}
+        ${scoreBadge(a)}
         <button class="btn btn-outline btn-sm" data-today-log="${a.id}">Log touch</button>
         <button class="btn btn-outline btn-sm" data-today-task="${a.id}">Add task</button>
       </div>`).join('') : '<div class="empty">No stale prospects.</div>'}
@@ -4075,6 +4193,8 @@ function renderToday() {
   document.querySelectorAll('[data-today-log]').forEach(btn => btn.addEventListener('click', () => openCommModal(btn.dataset.todayLog)));
   document.querySelectorAll('[data-today-task]').forEach(btn => btn.addEventListener('click', () => openTaskModal(btn.dataset.todayTask)));
   document.querySelectorAll('[data-nav-account]').forEach(el => el.addEventListener('click', () => navigate('account-detail', { id: el.dataset.navAccount })));
+  document.querySelectorAll('[data-accept-suggestion]').forEach(btn => btn.addEventListener('click', () => acceptSuggestion(btn.dataset.acceptSuggestion)));
+  document.querySelectorAll('[data-dismiss-suggestion]').forEach(btn => btn.addEventListener('click', () => dismissSuggestion(btn.dataset.dismissSuggestion)));
 }
 
 function renderSamples() {
@@ -4095,6 +4215,135 @@ function renderSamples() {
   document.querySelectorAll('#samples-content [data-nav-account]').forEach(el => {
     if (el.dataset.navAccount) el.addEventListener('click', () => navigate('account-detail', { id: el.dataset.navAccount }));
   });
+}
+
+function fillVenueFields(account) {
+  const venueEl = document.getElementById('acct-venue');
+  if (!venueEl) return;
+  venueEl.innerHTML = VENUE_TYPES.map(v => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
+  const guessed = account.venueType || guessVenueType(account.name || document.getElementById('acct-name').value);
+  venueEl.value = guessed;
+  document.getElementById('acct-volume').value = account.estVolume || '';
+  document.getElementById('acct-local').value = account.localOverride || '';
+  document.getElementById('acct-event').value = account.eventDate || '';
+}
+
+async function ensureSampleFollowup(accountId, fromDate) {
+  if (!accountId || hasOpenSampleFollowup(STATE.tasks, accountId)) return;
+  const task = sampleFollowupTask({
+    accountId, fromDate, repId: currentRepId, nowIso: new Date().toISOString(),
+  });
+  task.id = genId();
+  await appendLog(LOG_PATH, task);
+  STATE.tasks.set(task.id, task);
+}
+
+async function scanPlannerSampleFollowups() {
+  const rows = (deliveries || []).filter(d => ['delivered', 'picked_up'].includes(d.status) && deliveryNotesSamples(d));
+  for (const d of rows) {
+    const acct = [...STATE.accounts.values()].find(a =>
+      normalizeCustomerName(a.name || '') === normalizeCustomerName(d.customer || '')
+      || String(a.name || '').trim().toLowerCase() === String(d.customer || '').trim().toLowerCase());
+    if (acct) await ensureSampleFollowup(acct.id, d.date || today());
+  }
+}
+
+async function acceptSuggestion(commId) {
+  const comm = STATE.comms.find(c => c.id === commId);
+  if (!comm) return;
+  const acct = STATE.accounts.get(comm.accountId);
+  try {
+    if (acct && comm.suggestedStage) {
+      await saveAccount({ ...acct, status: comm.suggestedStage, lostReason: comm.suggestedLostReason || acct.lostReason, notes: acct.notes });
+    }
+    if (comm.suggestedFollowUpDate && acct) {
+      await saveTask({
+        accountId: acct.id,
+        description: comm.intent === 'ooo' ? 'Follow up after out of office' : 'Follow up',
+        dueDate: comm.suggestedFollowUpDate,
+        priority: 'medium',
+      });
+    }
+    if (comm.referralEmail && acct) {
+      const entry = {
+        action: 'create_contact', id: genId(), accountId: acct.id,
+        name: comm.referralName || comm.referralEmail, title: '', phone: '',
+        email: comm.referralEmail,
+        repId: currentRepId, timeStamp: new Date().toISOString(),
+      };
+      await appendLog(LOG_PATH, entry);
+      applyLogs([entry]);
+      await saveTask({
+        accountId: acct.id,
+        description: `Talk to ${comm.referralName || comm.referralEmail}`,
+        dueDate: today(),
+        priority: 'medium',
+      });
+    }
+    const mark = { action: 'accept_suggestion', commId, timeStamp: new Date().toISOString() };
+    await appendLog(LOG_PATH, mark);
+    applyLogs([mark]);
+    toast('Suggestion accepted.');
+    renderToday();
+  } catch (e) { toast('Could not accept: ' + e.message); }
+}
+
+async function dismissSuggestion(commId) {
+  const mark = { action: 'accept_suggestion', commId, timeStamp: new Date().toISOString() };
+  await appendLog(LOG_PATH, mark);
+  applyLogs([mark]);
+  renderToday();
+}
+
+function renderTemplateEditors() {
+  const box = document.getElementById('template-list');
+  if (!box) return;
+  const templates = loadTemplates(currentRepId);
+  box.innerHTML = TEMPLATE_INTENTS.map(intent => `
+    <div class="form-group">
+      <label>${esc(intent)}</label>
+      <textarea id="tpl-${intent}" rows="3">${esc(templates[intent] || '')}</textarea>
+      <button class="btn btn-outline btn-sm" data-copy-template="${intent}">Copy</button>
+    </div>`).join('') + '<button class="btn btn-red btn-sm" id="save-templates-btn">Save templates</button>';
+  document.getElementById('save-templates-btn').addEventListener('click', () => {
+    const next = {};
+    TEMPLATE_INTENTS.forEach(intent => { next[intent] = document.getElementById(`tpl-${intent}`).value; });
+    saveTemplates(currentRepId, next);
+    toast('Templates saved on this device.');
+  });
+  box.querySelectorAll('[data-copy-template]').forEach(btn => btn.addEventListener('click', async () => {
+    const text = document.getElementById(`tpl-${btn.dataset.copyTemplate}`).value;
+    await navigator.clipboard.writeText(text);
+    toast('Copied. Paste into Gmail.');
+  }));
+}
+
+function openTour(force) {
+  if (!force && hasSeenTour(CRM_VERSION, currentRepId)) return;
+  let step = 0;
+  const overlay = document.createElement('div');
+  overlay.className = 'tour-overlay';
+  const paint = () => {
+    const item = TOUR_STEPS[step];
+    overlay.innerHTML = `<div class="tour-card">
+      <div style="font-size:12px;color:var(--gray-3);font-weight:700">What’s new · ${CRM_VERSION} · ${step + 1}/${TOUR_STEPS.length}</div>
+      <h2 style="margin:8px 0">${esc(item.title)}</h2>
+      <p style="line-height:1.5">${esc(item.body)}</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+        <a class="btn btn-outline btn-sm" href="./help.html">Help page</a>
+        ${step > 0 ? '<button class="btn btn-outline btn-sm" id="tour-back">Back</button>' : ''}
+        <button class="btn btn-red btn-sm" id="tour-next">${step === TOUR_STEPS.length - 1 ? 'Done' : 'Next'}</button>
+      </div>
+    </div>`;
+    overlay.querySelector('#tour-back')?.addEventListener('click', () => { step -= 1; paint(); });
+    overlay.querySelector('#tour-next').addEventListener('click', () => {
+      if (step < TOUR_STEPS.length - 1) { step += 1; paint(); return; }
+      markTourSeen(CRM_VERSION, currentRepId);
+      overlay.remove();
+    });
+  };
+  paint();
+  document.body.appendChild(overlay);
 }
 
 init();
