@@ -198,6 +198,7 @@ export function scoreAccount(account, {
   }
 
   if (canonicalStage(account.status) === 'lost') score = Math.min(score, 15);
+  score += Number(account.scoreBump) || 0;
   score = Math.max(0, Math.min(100, Math.round(score)));
   return {
     score, chips, venueType, volume, local,

@@ -3250,6 +3250,7 @@ async function saveAccount(data) {
     estVolume: data.estVolume != null ? data.estVolume : (existing?.estVolume || ''),
     localOverride: data.localOverride != null ? data.localOverride : (existing?.localOverride || ''),
     eventDate: data.eventDate != null ? data.eventDate : (existing?.eventDate || ''),
+    scoreBump: data.scoreBump != null ? data.scoreBump : (existing?.scoreBump || ''),
     repId: action === 'create_account' ? currentRepId : (existing?.repId || currentRepId),
     timeStamp: new Date().toISOString() };
   await appendLog(LOG_PATH, entry);
@@ -4253,8 +4254,15 @@ async function acceptSuggestion(commId) {
   if (!comm) return;
   const acct = STATE.accounts.get(comm.accountId);
   try {
-    if (acct && comm.suggestedStage) {
-      await saveAccount({ ...acct, status: comm.suggestedStage, lostReason: comm.suggestedLostReason || acct.lostReason, notes: acct.notes });
+    if (acct && (comm.suggestedStage || comm.scoreBump)) {
+      const bump = (Number(acct.scoreBump) || 0) + (Number(comm.scoreBump) || 0);
+      await saveAccount({
+        ...acct,
+        status: comm.suggestedStage || acct.status,
+        lostReason: comm.suggestedLostReason || acct.lostReason,
+        notes: acct.notes,
+        scoreBump: String(bump),
+      });
     }
     if (comm.suggestedFollowUpDate && acct) {
       await saveTask({

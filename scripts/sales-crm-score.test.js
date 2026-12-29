@@ -41,6 +41,16 @@ describe('lead score', () => {
     assert.ok(ski.score <= 100);
   });
 
+  it('applies an accepted score bump and stays within 0-100', () => {
+    const base = scoreAccount({
+      id: 's', name: 'Alta Ski', address: 'Alta, UT 84092', venueType: 'ski', estVolume: 'L', status: 'prospect',
+    }, { today: '2026-12-29', comms: [] });
+    const bumped = scoreAccount({
+      id: 's', name: 'Alta Ski', address: 'Alta, UT 84092', venueType: 'ski', estVolume: 'L', status: 'prospect', scoreBump: '8',
+    }, { today: '2026-12-29', comms: [] });
+    assert.equal(bumped.score, Math.min(100, base.score + 8));
+  });
+
   it('returns the top hot leads by score', () => {
     const accounts = [
       {
