@@ -1,0 +1,46 @@
+// What's-new tour. Shown once per CRM version per user, reopenable from Help.
+
+export function tourStorageKey(version, staffRef) {
+  return `crm-tour-seen:${version}:${staffRef || 'anon'}`;
+}
+
+export function hasSeenTour(version, staffRef, storage = (typeof localStorage === 'undefined' ? null : localStorage)) {
+  if (!storage) return false;
+  return storage.getItem(tourStorageKey(version, staffRef)) === '1';
+}
+
+export function markTourSeen(version, staffRef, storage = (typeof localStorage === 'undefined' ? null : localStorage)) {
+  if (!storage) return;
+  storage.setItem(tourStorageKey(version, staffRef), '1');
+}
+
+export const TOUR_STEPS = [
+  {
+    title: 'Today is your starting list',
+    body: 'Open tasks that are overdue or due today come first. Stale prospects are the ones with no recent touch, or no open task. Use Done, Snooze, or Log touch without leaving the list.',
+  },
+  {
+    title: 'Hot leads',
+    body: 'The top of Today shows the ten highest lead scores. Each score has chips that say why: venue, volume, local delivery, replies, season, and how fresh the last touch is.',
+  },
+  {
+    title: 'Stages and Active review',
+    body: 'Pipeline columns are Prospect, Contacted, Engaged, Samples, Negotiating, Active, and Lost / Not now. If a prospect already has confirmed deliveries, a review box lets you mark them Active. Nothing changes until you confirm.',
+  },
+  {
+    title: 'Quick log and samples',
+    body: 'On an account, Call, Text, Visit, Voicemail, and Sample drop log a touch in one tap. The Samples board tracks requested, sent, delivered, and feedback. A sample drop also creates a “How did the samples go?” task four days later.',
+  },
+  {
+    title: 'Bulk actions and missing info',
+    body: 'On Accounts, select several rows to set stage, owner, add a task, or close as Lost. The Fix missing info filter shows accounts without email, name, or phone. Creating a duplicate name warns you first.',
+  },
+  {
+    title: 'Reply suggestions and templates',
+    body: 'When a logged email has a detected intent, Today shows a one-click chip. Accepting it can set a stage, snooze a follow-up, or add a contact. Templates are starting points you copy into Gmail. The CRM never sends email.',
+  },
+  {
+    title: 'Active customer care',
+    body: 'Today also flags Active accounts whose reorder gap is overdue, and accounts that only order one SKU. Those are care and upsell reminders, not automatic orders.',
+  },
+];
