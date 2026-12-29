@@ -7,6 +7,7 @@ import {
 import {
   assertSalesCrmLoaded, replaySalesCrm, staffTokenFromAuthBody, unwrapLogRows,
 } from './sales-crm-log.js';
+import { resolveRepIds } from './sales-crm-rep.js';
 
 const logs = [
   {
@@ -200,5 +201,33 @@ describe('crm digests', () => {
     assert.equal(staffTokenFromAuthBody({ ok: true, token: 'abc', staffRef: '4569' }), 'abc');
     assert.throws(() => assertSalesCrmLoaded({ rows: [] }), /0 rows/);
     assert.throws(() => assertSalesCrmLoaded({ error: 'unauthorized' }), /0 rows/);
+  });
+
+  it('treats Emery legacy and staff ids as the same rep', () => {
+    const staff = [{
+      action: 'set_staff',
+      code: '4569',
+      staffRef: 'sr_08caac7f3fb0bfa6a43a',
+      email: 'emery@dangerouspretzel.com',
+      name: 'Emery',
+    }];
+    const ids = resolveRepIds(staff);
+    assert.ok(ids.includes('4569'));
+    assert.ok(ids.includes('sr_08caac7f3fb0bfa6a43a'));
+    const digest = buildEmeryDigest({
+      logs: [{
+        action: 'create_account',
+        id: 'brew',
+        name: 'Hopkins Brewing',
+        status: 'prospect',
+        address: 'Salt Lake City, UT 84101',
+        repId: 'sr_08caac7f3fb0bfa6a43a',
+      }],
+      plannerLogs: [],
+      today: '2026-12-29',
+      repIds: ids,
+    });
+    assert.equal(digest.top.length, 1);
+    assert.equal(digest.top[0].name, 'Hopkins Brewing');
   });
 });
