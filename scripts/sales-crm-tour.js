@@ -44,6 +44,10 @@ export const TOUR_STEPS = [
     body: 'When a logged email has a detected intent, Today shows a one-click chip. Accepting it can set a stage, snooze a follow-up, or add a contact. Templates are starting points you copy into Gmail. The CRM never sends email.',
   },
   {
+    title: 'Lookalikes',
+    body: 'Today has a Lookalikes panel. It ranks prospects that look like your best Active customers: same venue type, area, or volume, and it names the SKUs those customers buy. It only suggests. It never changes a stage.',
+  },
+  {
     title: 'Active customer care',
     body: 'Today also flags Active accounts whose reorder gap is overdue, and accounts that only order one SKU. Those are care and upsell reminders, not automatic orders.',
   },

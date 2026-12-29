@@ -37,6 +37,10 @@ module.exports = {
       },
     },
     {
+      files: ['scripts/crm-digest.mjs', 'scripts/crm-digest.test.js', 'scripts/sales-crm-lookalikes.test.js'],
+      env: { node: true, browser: false },
+    },
+    {
       files: ['static/delivery-planner/app.js'],
       rules: {
         // Single large module: order follows feature sections, not strict TDZ / Airbnb loop style.
