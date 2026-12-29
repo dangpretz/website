@@ -57,23 +57,6 @@ export function snippet200(text) {
   return cleaned.length <= 200 ? cleaned : cleaned.slice(0, 200);
 }
 
-export function extractPlainText(payload) {
-  if (!payload) return '';
-  const mime = String(payload.mimeType || '').toLowerCase();
-  if (mime === 'text/plain' && payload.body && payload.body.data) {
-    return decodeB64Url(payload.body.data);
-  }
-  const parts = Array.isArray(payload.parts) ? payload.parts : [];
-  for (const part of parts) {
-    const text = extractPlainText(part);
-    if (text) return text;
-  }
-  if (payload.body && payload.body.data && mime.startsWith('text/')) {
-    return decodeB64Url(payload.body.data);
-  }
-  return '';
-}
-
 export function decodeB64Url(data) {
   const padded = String(data || '').replace(/-/g, '+').replace(/_/g, '/');
   try {
@@ -84,6 +67,23 @@ export function decodeB64Url(data) {
     }
   } catch (_) { /* fall through */ }
   return Buffer.from(padded, 'base64').toString('utf8');
+}
+
+export function extractPlainText(payload) {
+  if (!payload) return '';
+  const mime = String(payload.mimeType || '').toLowerCase();
+  if (mime === 'text/plain' && payload.body && payload.body.data) {
+    return decodeB64Url(payload.body.data);
+  }
+  const parts = Array.isArray(payload.parts) ? payload.parts : [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const text = extractPlainText(parts[i]);
+    if (text) return text;
+  }
+  if (payload.body && payload.body.data && mime.startsWith('text/')) {
+    return decodeB64Url(payload.body.data);
+  }
+  return '';
 }
 
 export function looksLikeForward(subject, fromEmail, toEmails, ownerEmail, repEmail) {

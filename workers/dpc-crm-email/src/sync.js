@@ -3,7 +3,9 @@ import { appendSalesCrm, fetchSalesCrm } from './crm-log.js';
 import { applyProposed, replayCrm } from './crm-state.js';
 import { gmailAfterQuery } from './dates.js';
 import { historyExpired } from './gmail.js';
-import { looksLikeForward, parseAddress, parseAddressList, headerMap } from './parse.js';
+import {
+  looksLikeForward, parseAddress, parseAddressList, headerMap,
+} from './parse.js';
 import { processMessage } from './process.js';
 import { nudgeActions } from './tasks.js';
 
@@ -18,7 +20,13 @@ async function loadMessage(gmail, mailbox, id, config) {
   const to = parseAddressList(headers.to);
   const cc = parseAddressList(headers.cc);
   const recipients = [...to, ...cc].map((r) => r.email);
-  if (looksLikeForward(headers.subject, from && from.email, recipients, config.ownerEmail, config.repEmail)) {
+  if (looksLikeForward(
+    headers.subject,
+    from && from.email,
+    recipients,
+    config.ownerEmail,
+    config.repEmail,
+  )) {
     return gmail.getMessage(mailbox, id, { full: true });
   }
   return meta;
@@ -83,7 +91,9 @@ async function syncMailbox({
       mode: 'live',
     });
     log('cursor_initialized', { mailbox, historyId: profile.historyId });
-    return { mailbox, initialized: true, processed: 0, skipped: 0, actions: 0 };
+    return {
+      mailbox, initialized: true, processed: 0, skipped: 0, actions: 0,
+    };
   }
 
   let ids = [];
@@ -113,9 +123,6 @@ async function syncMailbox({
 
   for (const id of batch) {
     const raw = await loadMessage(gmail, mailbox, id, config);
-    const alreadySeen = (key) => store._seenSync ? store._seenSync.has(key) : false;
-    // hasSeen is async; check keys after a lightweight parse via processMessage
-    // by wrapping: we call hasSeen for mailbox+id first.
     if (await store.hasSeen(`gmail:${mailbox}:${id}`)) {
       skipped += 1;
       continue;
@@ -126,7 +133,7 @@ async function syncMailbox({
       state,
       config,
       now,
-      alreadySeen: (key) => alreadySeen(key),
+      alreadySeen: () => false,
     });
     const rfcKey = result.keys.find((k) => k.startsWith('rfc:'));
     if (rfcKey && await store.hasSeen(rfcKey)) {
@@ -229,7 +236,9 @@ export async function runSync({
 
 export function healthStatus(health, config, now = new Date()) {
   if (!health || !health.lastSuccessAt) {
-    return { ok: false, stale: true, reason: 'never_synced', health };
+    return {
+      ok: false, stale: true, reason: 'never_synced', health,
+    };
   }
   const ageMs = now.getTime() - Date.parse(health.lastSuccessAt);
   const stale = ageMs > config.healthStaleMinutes * 60000;

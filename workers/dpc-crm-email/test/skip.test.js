@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { processMessage } from '../src/process.js';
+import { gmailMessageToRecord, processMessage } from '../src/process.js';
 import { skipReason } from '../src/skip.js';
 import { gmailRaw, sampleState, testConfig } from './helpers.js';
-import { gmailMessageToRecord } from '../src/process.js';
 
 describe('skip rules', () => {
   const config = testConfig();

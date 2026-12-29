@@ -4,7 +4,9 @@ import { createMemoryStore } from '../src/store.js';
 import { healthStatus, runSync } from '../src/sync.js';
 import { gmailRaw, testConfig } from './helpers.js';
 
-function fakeGmail({ history, messages, profileHistoryId = '200', historyError = null }) {
+function fakeGmail({
+  history, messages, profileHistoryId = '200', historyError = null,
+}) {
   return {
     async getProfile() { return { historyId: profileHistoryId }; },
     async listHistory() {

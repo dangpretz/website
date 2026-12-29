@@ -65,12 +65,21 @@ describe('auto tasks', () => {
   it('creates a Nudge after 3 business days with no reply, and closes it when a reply arrives', () => {
     const state = replayCrm([
       {
-        action: 'create_account', id: 'acct-venue', name: 'Hopkins', status: 'prospect',
-        contactEmail: 'cole@hopkinsbrewing.com', repId: '4569',
+        action: 'create_account',
+        id: 'acct-venue',
+        name: 'Hopkins',
+        status: 'prospect',
+        contactEmail: 'cole@hopkinsbrewing.com',
+        repId: '4569',
       },
       {
-        action: 'log_comm', id: 'c-out', accountId: 'acct-venue', type: 'email',
-        date: '2026-12-22', direction: 'out', subject: 'Checking in',
+        action: 'log_comm',
+        id: 'c-out',
+        accountId: 'acct-venue',
+        type: 'email',
+        date: '2026-12-22',
+        direction: 'out',
+        subject: 'Checking in',
       },
     ]);
     const nudges = nudgeActions({
@@ -93,8 +102,12 @@ describe('auto tasks', () => {
   it('does not nudge active customers', () => {
     const state = sampleState();
     state.comms.push({
-      action: 'log_comm', id: 'x', accountId: 'acct-gmail', type: 'email',
-      date: '2026-12-20', direction: 'out',
+      action: 'log_comm',
+      id: 'x',
+      accountId: 'acct-gmail',
+      type: 'email',
+      date: '2026-12-20',
+      direction: 'out',
     });
     const nudges = nudgeActions({
       state, config, now: new Date('2026-12-29T18:00:00Z'),

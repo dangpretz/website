@@ -1,5 +1,7 @@
 import { SAMPLE_KEYWORDS } from './config.js';
-import { addBusinessDays, businessDaysBetween, denverCalendarDate, nextBusinessDay } from './dates.js';
+import {
+  addBusinessDays, businessDaysBetween, denverCalendarDate, nextBusinessDay,
+} from './dates.js';
 import { genId } from './parse.js';
 
 export const TASK_FOLLOW_UP = 'Follow up';
@@ -15,12 +17,12 @@ export function taskTypeOf(description) {
 }
 
 export function openTaskOfType(state, accountId, type) {
-  for (const task of state.tasks.values()) {
-    if (task.accountId !== accountId) continue;
-    if (String(task.done) === 'true') continue;
-    if (taskTypeOf(task.description) === type) return task;
-  }
-  return null;
+  const tasks = [...state.tasks.values()];
+  return tasks.find((task) => (
+    task.accountId === accountId
+    && String(task.done) !== 'true'
+    && taskTypeOf(task.description) === type
+  )) || null;
 }
 
 export function asksForSamples(subject, snippet) {
@@ -28,7 +30,9 @@ export function asksForSamples(subject, snippet) {
   return SAMPLE_KEYWORDS.some((kw) => blob.includes(kw));
 }
 
-function createTaskAction({ accountId, description, dueDate, priority, repId, nowIso }) {
+function createTaskAction({
+  accountId, description, dueDate, priority, repId, nowIso,
+}) {
   return {
     action: 'create_task',
     id: genId(),
@@ -63,7 +67,8 @@ export function tasksForInboundProspectReply({
     }));
   }
 
-  if (asksForSamples(comm.subject, comm.snippet) && !openTaskOfType(state, account.id, TASK_SAMPLES)) {
+  const wantsSamples = asksForSamples(comm.subject, comm.snippet);
+  if (wantsSamples && !openTaskOfType(state, account.id, TASK_SAMPLES)) {
     actions.push(createTaskAction({
       accountId: account.id,
       description: TASK_SAMPLES,

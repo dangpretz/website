@@ -44,7 +44,13 @@ function counterparties(message, config) {
   const fromEmail = normalizeEmail(message.from.email);
   const recipients = [...message.to, ...message.cc];
   let original = null;
-  if (looksLikeForward(message.subject, fromEmail, recipients.map((r) => r.email), config.ownerEmail, config.repEmail)) {
+  if (looksLikeForward(
+    message.subject,
+    fromEmail,
+    recipients.map((r) => r.email),
+    config.ownerEmail,
+    config.repEmail,
+  )) {
     original = parseForwardedOriginal(message.bodyText);
   }
   if (original && original.email && original.email.split('@')[1] !== config.internalDomain) {
@@ -69,7 +75,9 @@ export function processMessage({
   const message = gmailMessageToRecord(raw, mailbox);
   const keys = seenKeys(message);
   if (alreadySeen && keys.some((k) => alreadySeen(k))) {
-    return { skipped: 'duplicate', keys, actions: [], message };
+    return {
+      skipped: 'duplicate', keys, actions: [], message,
+    };
   }
 
   const { direction, parties } = counterparties(message, config);
@@ -92,10 +100,16 @@ export function processMessage({
     from: party || message.from,
   };
   const reason = skipReason(probe, config, matchedAccount);
-  if (reason) return { skipped: reason, keys, actions: [], message };
+  if (reason) {
+    return {
+      skipped: reason, keys, actions: [], message,
+    };
+  }
 
   if (!party || !party.email || party.email.endsWith(`@${config.internalDomain}`)) {
-    return { skipped: 'internal', keys, actions: [], message };
+    return {
+      skipped: 'internal', keys, actions: [], message,
+    };
   }
 
   const actions = [];

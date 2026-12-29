@@ -37,7 +37,9 @@ export function replayCrm(logs) {
     }
   });
 
-  return { accounts, contacts, comms, tasks };
+  return {
+    accounts, contacts, comms, tasks,
+  };
 }
 
 export function applyProposed(state, actions) {
