@@ -13,9 +13,11 @@ import {
   CHEESE_DIP_SHELF_DAYS,
   cheeseCoverOverdue,
   cheeseDeliveryLineOverdue,
+  cheeseDeliveryLinePackToday,
   cheeseDipNeedThroughDate,
   cheeseDoughCardPlan,
   cheeseDoughFreezeHeadline,
+  cheeseDoughFreezeSubLines,
   cheeseDoughMakeHeadline,
   cheeseDoughPackHeadline,
   formatCheeseDoughLine,
@@ -144,6 +146,19 @@ describe('usable cheese dip on hand', () => {
     });
     assert.equal(stock.usable, 100);
   });
+
+  it('holds unconfirmed cheese dated today or earlier out of usable stock', () => {
+    const stock = usableCheeseDipOnHand({
+      productionLogs: [countRow({ onHand: 362, date: '2026-12-28', ts: '2026-12-28T18:00:00.000Z' })],
+      deliveries: [
+        order('willies', '2026-12-29', 'Willies Lounge', 32),
+        order('tf', '2026-12-30', 'TF', 50),
+        order('buf', '2026-12-29', 'BUFFER - cheese dip', 150),
+      ],
+      today: '2026-12-29',
+    });
+    assert.equal(stock.usable, 330);
+  });
 });
 
 describe('need window, BUFFER freeze, and overdue', () => {
@@ -192,21 +207,28 @@ describe('need window, BUFFER freeze, and overdue', () => {
     assert.equal(cheeseCoverOverdue([buffer], '2026-12-29'), false);
   });
 
-  it('marks a delivery overdue only after its pack date has passed', () => {
-    const line = {
-      customer: 'TF', cups: 50, bulkBags: 0, qty: 50, deliveryDate: '2026-12-30',
+  it('marks pack today for the next open delivery day and overdue only when the date has passed', () => {
+    const tomorrow = {
+      customer: 'TF', cups: 50, bulkBags: 0, qty: 50, deliveryDate: '2026-12-30', today: '2026-12-29',
     };
-    // Cheese min lead is 2 days, so pack date is 2026-12-28.
-    assert.equal(cheeseDeliveryLineOverdue(line, '2026-12-28'), false);
-    assert.equal(cheeseDeliveryLineOverdue(line, '2026-12-29'), true);
-    assert.match(formatCheeseDoughLine({ ...line, overdue: true }, 'es'), /atrasado/);
-    assert.doesNotMatch(formatCheeseDoughLine({ ...line, overdue: false }, 'es'), /atrasado/);
+    const past = {
+      customer: 'TF', cups: 50, bulkBags: 0, qty: 50, deliveryDate: '2026-12-28', today: '2026-12-29',
+    };
+    assert.equal(cheeseDeliveryLineOverdue(tomorrow, '2026-12-29'), false);
+    assert.equal(cheeseDeliveryLinePackToday(tomorrow, '2026-12-29'), true);
+    assert.match(formatCheeseDoughLine(tomorrow, 'es'), /Empacar hoy \/ Pack today/);
+    assert.doesNotMatch(formatCheeseDoughLine(tomorrow, 'es'), /atrasado|overdue/);
+    assert.equal(cheeseDeliveryLineOverdue(past, '2026-12-29'), true);
+    assert.equal(cheeseDeliveryLinePackToday(past, '2026-12-29'), false);
+    assert.match(formatCheeseDoughLine({ ...past, overdue: true }, 'es'), /atrasado \/ overdue/);
   });
 
   it('writes Spanish-first pack and freeze headlines', () => {
     const plan = {
       packCups: 230,
-      freezeCups: 282,
+      freezeCups: 250,
+      bufferCups: 150,
+      roundingExtra: 100,
       batches: 1,
     };
     assert.equal(
@@ -215,8 +237,12 @@ describe('need window, BUFFER freeze, and overdue', () => {
     );
     assert.equal(
       cheeseDoughFreezeHeadline(plan, 'es'),
-      'Congelar: 282 vasos de reserva / Freeze: 282 buffer cups',
+      'Congelar: 250 vasos / Freeze: 250 cups',
     );
+    assert.deepEqual(cheeseDoughFreezeSubLines(plan, 'es'), [
+      'Reserva / Buffer 150',
+      'Extra de la tanda / Extra from batch 100',
+    ]);
   });
 });
 
@@ -257,7 +283,7 @@ describe('12/29 snapshot replay', () => {
       + (inventory.effective.frozen[CHEESE] || 0)
       + (inventory.effective.onHand?.[CHEESE] || 0);
     assert.equal(effective, 362);
-    assert.equal(plan.usableOnHand, 362);
+    assert.equal(plan.usableOnHand, 330);
     assert.equal(plan.stock.fields.onHand, 100);
     assert.equal(plan.stock.countDate, '2026-12-21');
     assert.equal(plan.throughDate, '2026-12-30');
@@ -265,23 +291,30 @@ describe('12/29 snapshot replay', () => {
     assert.equal(plan.bufferCups, 150);
     assert.equal(plan.cupsNeeded, 380);
     assert.equal(plan.batches, 1);
-    assert.equal(plan.roundingExtra, 132);
-    assert.equal(plan.freezeCups, 282);
+    assert.equal(plan.roundingExtra, 100);
+    assert.equal(plan.freezeCups, 250);
     assert.deepEqual(
       plan.packLines.map((line) => `${line.customer} ${line.cups}`),
       ['Fisher 80', 'TF 50', 'TF Brewing 100'],
     );
+    assert.equal(plan.packLines.some((line) => line.customer === 'Willies Lounge'), false);
     assert.equal(plan.freezeLines[0].customer, 'BUFFER - cheese dip 12/29');
     assert.equal(plan.freezeLines[0].overdue, false);
-    assert.equal(plan.packLines.every((line) => line.overdue), true);
+    assert.equal(plan.packLines.every((line) => line.overdue), false);
+    assert.equal(plan.packLines.every((line) => line.packToday), true);
     assert.match(cheeseDoughMakeHeadline(plan, 'es'), /Hacer hoy: 1 tanda de salsa de queso/);
+    assert.equal(cheeseDoughFreezeHeadline(plan, 'es'), 'Congelar: 250 vasos / Freeze: 250 cups');
+    assert.deepEqual(cheeseDoughFreezeSubLines(plan, 'es'), [
+      'Reserva / Buffer 150',
+      'Extra de la tanda / Extra from batch 100',
+    ]);
   });
 });
 
 describe('production page uses the dough cheese card', () => {
   it('wires the make / pack / freeze card and keeps BUFFER off the pack bar', () => {
     const html = readFileSync(new URL('../static/production/index.html', import.meta.url), 'utf8');
-    assert.match(html, /cheese-dough-card\.js\?v=2026-12-29-cheese-card/);
+    assert.match(html, /cheese-dough-card\.js\?v=2026-12-29-cheese-card-2/);
     assert.match(html, /cheeseDoughMakeHeadline/);
     assert.match(html, /cheeseDoughPackHeadline/);
     assert.match(html, /cheeseDoughFreezeHeadline/);

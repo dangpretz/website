@@ -6,7 +6,6 @@
 import {
   CHEESE_BATCH_SIZE,
   CHEESE_KEY,
-  CHEESE_MIN_LEAD,
   bulkCheeseDipServings,
   deliveryApplies,
   denverCalendarDate,
@@ -60,20 +59,12 @@ export function isCheeseBufferCover(cover) {
   return isBufferName(cover && cover.customer);
 }
 
-export function cheesePackDate(deliveryDate) {
-  const day = String(deliveryDate || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return '';
-  return addCalendarDays(day, -CHEESE_MIN_LEAD);
+function isGoneStatus(status) {
+  return ['delivered', 'picked_up', 'cancelled'].includes(status);
 }
 
-export function cheeseDeliveryLineOverdue(cover, today) {
-  if (!cover || isCheeseBufferCover(cover)) return false;
-  const packDate = cheesePackDate(cover.deliveryDate);
-  return !!(packDate && today && packDate < today);
-}
-
-// Next open production day after today. Closed days are skipped, so on
-// 2026-12-29 the window ends on 2026-12-30 (12/31 and 1/1 are closed).
+// Next open delivery day after today. Closed days are skipped, so on
+// 2026-12-29 that day is 2026-12-30 (12/31 and 1/1 are closed).
 export function cheeseDipNeedThroughDate(today) {
   let day = addCalendarDays(today, 1);
   let guard = 0;
@@ -82,6 +73,32 @@ export function cheeseDipNeedThroughDate(today) {
     guard += 1;
   }
   return day;
+}
+
+export function cheeseDeliveryLineOverdue(cover, today) {
+  if (!cover || isCheeseBufferCover(cover)) return false;
+  if (isGoneStatus(cover.status)) return false;
+  const date = String(cover.deliveryDate || '').slice(0, 10);
+  return !!(date && today && date < today);
+}
+
+export function cheeseDeliveryLinePackToday(cover, today) {
+  if (!cover || isCheeseBufferCover(cover) || cheeseDeliveryLineOverdue(cover, today)) {
+    return false;
+  }
+  const date = String(cover.deliveryDate || '').slice(0, 10);
+  if (!date || !today) return false;
+  return date === today || date === cheeseDipNeedThroughDate(today);
+}
+
+export function cheeseLineStatusTag(cover, today, lang = 'es') {
+  if (cheeseDeliveryLineOverdue(cover, today)) {
+    return isEs(lang) ? 'atrasado / overdue' : 'overdue / atrasado';
+  }
+  if (cheeseDeliveryLinePackToday(cover, today)) {
+    return isEs(lang) ? 'Empacar hoy / Pack today' : 'Pack today / Empacar hoy';
+  }
+  return '';
 }
 
 function cheeseLinePack(delivery, skuAliases) {
@@ -179,6 +196,18 @@ export function usableCheeseDipOnHand({
     if (pack.qty > 0) consumePiles(piles, pack.qty);
   });
 
+  // Unconfirmed customer cheese dated today or earlier is already packed
+  // and leaving stock. Hold it out of usable cups until confirm. BUFFER
+  // freeze stock stays in usable. These lines stay out of make-window need.
+  (deliveries || []).forEach((delivery) => {
+    if (!delivery || isGoneStatus(delivery.status)) return;
+    if (isBufferName(delivery.customer) || isBufferName(delivery.location)) return;
+    const date = String(delivery.date || '').slice(0, 10);
+    if (!date || date > asOf) return;
+    const pack = cheeseLinePack(delivery, skuAliases);
+    if (pack.qty > 0) consumePiles(piles, pack.qty);
+  });
+
   const usable = piles.reduce((sum, pile) => {
     if (pile.cups <= 0) return sum;
     if (isOlderThanShelf(pile.madeDate, asOf)) return sum;
@@ -223,9 +252,12 @@ export function cheeseDipNeedLines({
       qty: pack.qty,
       deliveryDate: date,
       deliveryId: delivery.deliveryId || '',
+      status: delivery.status || 'scheduled',
+      today,
       buffer: isBufferName(delivery.customer) || isBufferName(delivery.location),
     };
     line.overdue = cheeseDeliveryLineOverdue(line, today);
+    line.packToday = cheeseDeliveryLinePackToday(line, today);
     if (line.buffer) freezeLines.push(line);
     else packLines.push(line);
   });
@@ -309,9 +341,24 @@ export function cheeseDoughPackHeadline(plan, lang = 'es') {
 export function cheeseDoughFreezeHeadline(plan, lang = 'es') {
   const cups = n(plan && plan.freezeCups);
   if (isEs(lang)) {
-    return `Congelar: ${cups} vasos de reserva / Freeze: ${cups} buffer cups`;
+    return `Congelar: ${cups} vasos / Freeze: ${cups} cups`;
   }
-  return `Freeze: ${cups} buffer cups / Congelar: ${cups} vasos de reserva`;
+  return `Freeze: ${cups} cups / Congelar: ${cups} vasos`;
+}
+
+export function cheeseDoughFreezeSubLines(plan, lang = 'es') {
+  const buffer = n(plan && plan.bufferCups);
+  const extra = n(plan && plan.roundingExtra);
+  const lines = [];
+  if (buffer > 0) {
+    lines.push(isEs(lang) ? `Reserva / Buffer ${buffer}` : `Buffer / Reserva ${buffer}`);
+  }
+  if (extra > 0) {
+    lines.push(isEs(lang)
+      ? `Extra de la tanda / Extra from batch ${extra}`
+      : `Extra from batch / Extra de la tanda ${extra}`);
+  }
+  return lines;
 }
 
 function bagWords(count, lang) {
@@ -332,11 +379,8 @@ export function formatCheeseDoughLine(line, lang = 'es') {
   const who = (line && line.customer) || '?';
   const date = (line && line.deliveryDate) || '';
   const body = parts.length ? parts.join(' · ') : `${n(line && line.qty)}`;
-  let overdue = '';
-  if (line && line.overdue && !isCheeseBufferCover(line)) {
-    overdue = isEs(lang) ? ' · atrasado / overdue' : ' · overdue / atrasado';
-  }
-  return `${who} ${body} · ${date}${overdue}`;
+  const tag = cheeseLineStatusTag(line, line && line.today, lang);
+  return tag ? `${who} ${body} · ${date} · ${tag}` : `${who} ${body} · ${date}`;
 }
 
 export function splitCheeseCovers(covers) {
