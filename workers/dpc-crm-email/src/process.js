@@ -4,7 +4,11 @@ import {
   accountNameFromParty,
   buildMatchIndex,
   matchAccount,
+  matchAccountBySubject,
+  subjectMentionsKnownAccount,
+  domainUsedByAnyAccount,
   outsideParties,
+  threadAccountId,
 } from './match.js';
 import {
   extractPlainText,
@@ -18,8 +22,64 @@ import {
   snippet200,
 } from './parse.js';
 import { classifyReplyIntent, intentLogFields } from './intent.js';
-import { skipReason } from './skip.js';
-import { tasksForInboundProspectReply } from './tasks.js';
+import { isVendorParty, skipReason } from './skip.js';
+import { tasksForInboundProspectReply, isBillingSubject, isAutoReplyComm } from './tasks.js';
+
+
+const SALES_WORDS = /\b(pretzels?|samples?|sampling|wholesale|concessions?|menu|distributor|sysco|us foods|pricing|price list)\b/i;
+const NON_SALES_WORDS = /\b(invoice|invoices|payment|paid|statement|paystub|paystubs|payroll|insurance|coverage|loan|quote request|settlement|termination|tax exempt|permit|permits|schedule is out|shifts?|verification|receipt|sales report|whistleblower|case no)\b/i;
+const STAFF_DOMAINS = ['pauljfoley.com'];
+
+// Auto-create only for real outside sales correspondence that does not
+// already belong to an existing account.
+export function blockNewAccountReason({ message, party, direction, config }) {
+  const email = normalizeEmail(party && party.email);
+  const domain = email.split('@')[1] || '';
+  if (!email) return 'no-counterparty';
+  if (STAFF_DOMAINS.includes(domain)) return 'staff';
+  if ((config.sharedDomains || []).includes(domain)) return 'unmatched-shared-domain';
+  const blob = `${message.subject || ''} ${message.snippet || ''}`;
+  if (NON_SALES_WORDS.test(message.subject || '')) return 'not-sales';
+  if (!SALES_WORDS.test(blob)) return 'not-sales';
+  // Cold vendor pitches and software sales are inbound and not about buying pretzels
+  // from us as a venue; still require pretzel/sample language, which they often use.
+  // Reject obvious solicitations.
+  if (/\b(catering software|resident perks|custom packaging|beta is live|price increase notification)\b/i.test(blob)) {
+    return 'solicitation';
+  }
+  return null;
+}
+
+
+export function normalizeSubject(subject) {
+  let s = String(subject || '').toLowerCase();
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(/^\s*((re|fwd?|fw)\s*:\s*|\[(external|external: use caution|ext)\]\s*)/i, '');
+  } while (s !== prev);
+  return s.replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function dayDiff(a, b) {
+  const da = Date.parse(`${a}T12:00:00Z`);
+  const db = Date.parse(`${b}T12:00:00Z`);
+  if (Number.isNaN(da) || Number.isNaN(db)) return 99;
+  return Math.abs(da - db) / 86400000;
+}
+
+// A forwarded copy counts as already logged when the same account has an
+// auto-logged email with the same subject within 3 days.
+export function alreadyLoggedNearby(state, accountId, subject, date) {
+  const want = normalizeSubject(subject);
+  if (!want) return false;
+  return (state.comms || []).some((c) => (
+    c.accountId === accountId
+    && c.gmailMessageId
+    && normalizeSubject(c.subject || c.summary) === want
+    && dayDiff(c.date, date) <= 3
+  ));
+}
 
 export function gmailMessageToRecord(raw, mailbox) {
   const headers = headerMap(raw.payload && raw.payload.headers);
@@ -81,12 +141,22 @@ export function processMessage({
     };
   }
 
-  const { direction, parties } = counterparties(message, config);
+  const { direction, parties: rawParties, forwarded } = counterparties(message, config);
+  const internalHandoff = Boolean(forwarded);
+  // Distributors cc'd on a prospect thread are not the prospect.
+  const nonVendor = rawParties.filter((p) => !isVendorParty(p, config));
+  const parties = nonVendor.length ? nonVendor : rawParties;
   const index = buildMatchIndex(state, config);
   let match = null;
   let party = parties[0] || null;
+  let ambiguous = null;
   for (const candidate of parties) {
     const hit = matchAccount(candidate.email, index, config);
+    if (hit && hit.via === 'ambiguous-email') {
+      ambiguous = ambiguous || hit;
+      party = candidate;
+      continue;
+    }
     if (hit) {
       match = hit;
       party = candidate;
@@ -95,12 +165,27 @@ export function processMessage({
   }
   if (!party) party = parties[0] || message.from;
 
+  // Same Gmail thread already logged to an account: stay on that account.
+  if (!match) {
+    const threadHit = threadAccountId(state, message.gmailThreadId);
+    if (threadHit) match = { accountId: threadHit, via: 'thread' };
+  }
+  if (!match && ambiguous) {
+    const words = new Set(String(message.subject || '').toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length >= 4));
+    const named = ambiguous.candidates.filter((id) => {
+      const acct = state.accounts.get(id);
+      const tokens = String((acct && acct.name) || '').toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length >= 4);
+      return tokens.some((t) => words.has(t));
+    });
+    if (named.length === 1) match = { accountId: named[0], via: 'email+subject' };
+  }
+
   const matchedAccount = match ? state.accounts.get(match.accountId) : null;
   const probe = {
     ...message,
     from: party || message.from,
   };
-  const reason = skipReason(probe, config, matchedAccount);
+  const reason = skipReason(probe, config, matchedAccount, { party });
   if (reason) {
     return {
       skipped: reason, keys, actions: [], message,
@@ -118,7 +203,21 @@ export function processMessage({
   let account = matchedAccount;
   let accountId = match && match.accountId;
 
+  if (!accountId && ambiguous) {
+    return {
+      skipped: 'ambiguous-account', keys, actions: [], message,
+    };
+  }
+
   if (!accountId) {
+    const createBlock = blockNewAccountReason({ message, party, direction, config })
+      || (domainUsedByAnyAccount(party.email, index) ? 'unmatched-known-domain' : null)
+      || (subjectMentionsKnownAccount(message.subject, state, message.snippet) ? 'possible-duplicate' : null);
+    if (createBlock) {
+      return {
+        skipped: createBlock, keys, actions: [], message,
+      };
+    }
     accountId = genId();
     const contactId = genId();
     const name = accountNameFromParty(party);
@@ -154,6 +253,29 @@ export function processMessage({
     });
   }
 
+  const commDate = denverCalendarDate(message.internalDate);
+  if (internalHandoff && alreadyLoggedNearby(state, accountId, message.subject, commDate)) {
+    // The forwarded original is already on this account (synced from the
+    // mailbox that sent or received it). Don't log the hand-off twice.
+    return {
+      skipped: 'forward-duplicate', keys, actions: [], message,
+    };
+  }
+
+  // Content-level idempotency: if this Gmail message (or its RFC copy in
+  // the other mailbox) is already on the CRM, don't log it again even if
+  // the worker's seen-keys were lost.
+  const rfc = String(message.rfcMessageId || '').toLowerCase();
+  const alreadyOnCrm = (state.comms || []).some((c) => (
+    (c.gmailMessageId && c.gmailMessageId === message.gmailMessageId)
+    || (rfc && c.rfcMessageId && String(c.rfcMessageId).toLowerCase() === rfc)
+  ));
+  if (alreadyOnCrm) {
+    return {
+      skipped: 'already-logged', keys, actions: [], message,
+    };
+  }
+
   const comm = {
     action: 'log_comm',
     id: genId(),
@@ -165,6 +287,7 @@ export function processMessage({
     snippet: message.snippet || '',
     direction,
     gmailMessageId: message.gmailMessageId,
+    rfcMessageId: String(message.rfcMessageId || '').toLowerCase(),
     gmailThreadId: message.gmailThreadId,
     mailbox,
     auto: 'true',
@@ -190,13 +313,16 @@ export function processMessage({
   }, actions);
 
   const liveAccount = nextState.accounts.get(accountId);
-  tasksForInboundProspectReply({
-    state: nextState,
-    account: liveAccount,
-    comm,
-    config,
-    now,
-  }).forEach((task) => actions.push(task));
+  // Billing threads and automatic replies are not prospect replies.
+  if (!isBillingSubject(comm.subject) && !isAutoReplyComm(comm)) {
+    tasksForInboundProspectReply({
+      state: nextState,
+      account: liveAccount,
+      comm,
+      config,
+      now,
+    }).forEach((task) => actions.push(task));
+  }
 
   return {
     skipped: null,

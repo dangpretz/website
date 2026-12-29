@@ -53,6 +53,27 @@ describe('matching', () => {
       raw, mailbox: 'emery@dangerouspretzel.com', state, config,
     });
     assert.equal(result.skipped, null);
+  });
+
+  it('still parses a forward that went to an outside address', () => {
+    const body = [
+      'FYI',
+      '---------- Forwarded message ---------',
+      'From: Pat Buyer <pat@newvenue.com>',
+      'Date: Mon, Dec 28, 2026',
+      'Subject: Pretzels',
+      'To: drew@dangerouspretzel.com',
+    ].join('\n');
+    const raw = gmailRaw({
+      from: 'Drew Sparks <drew@dangerouspretzel.com>',
+      to: 'pat@newvenue.com',
+      subject: 'Fwd: Pretzels',
+      body,
+    });
+    const result = processMessage({
+      raw, mailbox: 'drew@dangerouspretzel.com', state, config,
+    });
+    assert.equal(result.skipped, null);
     const created = result.actions.find((a) => a.action === 'create_account');
     assert.ok(created);
     assert.equal(created.contactEmail, 'pat@newvenue.com');

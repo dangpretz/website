@@ -5,6 +5,8 @@ export const DEFAULT_FREEMAIL_DOMAINS = [
   'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com',
   'hotmail.com', 'live.com', 'msn.com', 'icloud.com', 'me.com', 'mac.com',
   'aol.com', 'proton.me', 'protonmail.com',
+  // Regional ISP mailboxes: the domain says nothing about the business.
+  'xmission.com', 'comcast.net', 'q.com', 'msn.com',
 ];
 
 export const DEFAULT_SHARED_DOMAINS = [

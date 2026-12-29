@@ -122,7 +122,20 @@ async function syncMailbox({
   let actionCount = 0;
 
   for (const id of batch) {
-    const raw = await loadMessage(gmail, mailbox, id, config);
+    let raw;
+    try {
+      raw = await loadMessage(gmail, mailbox, id, config);
+    } catch (err) {
+      // A message deleted or moved after it showed up in history returns 404.
+      // Skip it instead of failing the whole mailbox sync on every run.
+      if (err && err.status === 404) {
+        await store.markSeen([`gmail:${mailbox}:${id}`]);
+        skipped += 1;
+        log('message_gone', { mailbox, gmailMessageId: id });
+        continue;
+      }
+      throw err;
+    }
     if (await store.hasSeen(`gmail:${mailbox}:${id}`)) {
       skipped += 1;
       continue;

@@ -1,7 +1,11 @@
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 export function normalizeEmail(value) {
-  return String(value || '').trim().toLowerCase();
+  const text = String(value || '').trim().toLowerCase();
+  // CRM rows sometimes store a stray bracket or a display name with the
+  // address (e.g. "t.gerome@solitudemountain.com>"). Keep just the address.
+  const m = text.match(/[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}/i);
+  return m ? m[0] : text;
 }
 
 export function emailDomain(email) {

@@ -154,6 +154,17 @@ export function commsForAccount(state, accountId) {
       || String(a.timeStamp || '').localeCompare(String(b.timeStamp || '')));
 }
 
+const BILLING_SUBJECT_RE = /\b(invoice|invoices|payment|payments|credit card|statement|receipt|paid)\b/i;
+const AUTO_REPLY_SUBJECT_RE = /^\s*(automatic reply|auto[- ]?reply|autoreply|out of (the )?office|ooo)\b/i;
+
+export function isBillingSubject(subject) {
+  return BILLING_SUBJECT_RE.test(String(subject || ''));
+}
+
+export function isAutoReplyComm(comm) {
+  return AUTO_REPLY_SUBJECT_RE.test(String((comm && (comm.subject || comm.summary)) || ''));
+}
+
 export function nudgeActions({ state, config, now = new Date() }) {
   const today = denverCalendarDate(now);
   const nowIso = now.toISOString();
@@ -161,11 +172,22 @@ export function nudgeActions({ state, config, now = new Date() }) {
 
   state.accounts.forEach((account) => {
     if (account.status !== 'prospect') return;
-    const comms = commsForAccount(state, account.id).filter((c) => c.direction === 'in' || c.direction === 'out');
+    const all = commsForAccount(state, account.id);
+    // Automatic replies are not a human response, so they don't count.
+    const comms = all.filter((c) => (c.direction === 'in' || c.direction === 'out') && !isAutoReplyComm(c));
     if (!comms.length) return;
     const last = comms[comms.length - 1];
     if (last.direction !== 'out') return;
+    // Invoices and payment notices are billing, not a sales follow-up.
+    if (isBillingSubject(last.subject || last.summary)) return;
     const lastDate = last.date || denverCalendarDate(new Date(last.timeStamp || now));
+    // A manual CRM entry (call, visit, note) dated on or after our last email
+    // means someone already followed up. Manual entries have no direction.
+    const manualLater = all.some((c) => (
+      c.direction !== 'in' && c.direction !== 'out'
+      && String(c.date || '') >= String(lastDate)
+    ));
+    if (manualLater) return;
     if (businessDaysBetween(lastDate, today) < 3) return;
     if (openTaskOfType(state, account.id, TYPE_NUDGE)) return;
     actions.push(createTaskAction({

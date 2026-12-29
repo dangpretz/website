@@ -7,14 +7,51 @@ function includesAny(haystack, needles) {
   return (needles || []).some((n) => n && text.includes(String(n).toLowerCase()));
 }
 
-function isVendorParty(party, config) {
+function domainMatches(domain, list) {
+  const d = String(domain || '').toLowerCase();
+  return (list || []).some((entry) => d === entry || d.endsWith('.' + entry));
+}
+
+export function isVendorParty(party, config) {
   const domain = emailDomain(party && party.email);
-  if (config.vendorDomains.includes(domain)) return true;
+  if (domainMatches(domain, config.vendorDomains)) return true;
   const name = String((party && party.name) || '').toLowerCase();
   return config.vendorNames.some((vendor) => name.includes(vendor));
 }
 
-export function skipReason(message, config, matchedAccount) {
+// Automated / transactional senders: banks, receipts, job boards, billing,
+// government notices, software notifications. Never sales correspondence.
+export const AUTOMATED_DOMAIN_SUFFIXES = [
+  'mercury.com', 'instacart.com', 'indeed.com', 'indeedemail.com',
+  'webstaurantstore.com', 'uhaul.com', 'meliopayments.com', 'selective.com',
+  'travelers.com', 'enbridgegas.com', 'anthropic.com', 'cloudflare.com',
+  'irs.gov', 'github.com',
+  'resend.com', 'remotion.dev', 'airgarage.com', 'virtru.com',
+  'statefoodsafety.com', 'grubhub.com', 'doordash.com', 'yelp.com',
+  'salesforce.com', 'klaviyo.com', 'birchstreet.net', 'arcusplatform.com',
+  'maetadata.com', 'ccbss.com', 'amazon.com', 'squareup.com', 'intuit.com',
+  'americafirst.com', 'autochlor.com', 'tcilogistics.com', 'trustedtrucking.com',
+  'statefarm.com', 'offsetbier.com', 'blaser-ventures.com', 'fluxaloft.com',
+  'boxnovo.com', 'theeasternpackaging.com', 'hilfinancial.com', 'pauljfoley.com',
+  'adobe.com', 'google.com',
+];
+
+const AUTOMATED_LOCAL = /(^|[._+-])(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|notifications?|alerts?|billing|billingalerts?|receipts?|orders?|invoice|invoices|statements?|verify|verification|security|mailer|news|updates?|support|ebill|payments?)([._+-]|$)/i;
+
+const AUTOMATED_SUBJECT = /\b(verification code|security code|2-step code|one[- ]time (code|password)|password|receipt|your order|order confirmation|has been charged|charged your|payment (confirmation|received|scheduled)|bill is ready|invoice is available|statement is ready|unsubscribe)\b/i;
+
+export function isAutomatedParty(party) {
+  const email = normalizeEmail(party && party.email);
+  const domain = emailDomain(email);
+  if (domainMatches(domain, AUTOMATED_DOMAIN_SUFFIXES)) return true;
+  const local = email.split('@')[0] || '';
+  if (AUTOMATED_LOCAL.test(local)) return true;
+  return false;
+}
+
+const BULK_CATEGORIES = ['CATEGORY_UPDATES', 'CATEGORY_PROMOTIONS', 'CATEGORY_FORUMS', 'CATEGORY_SOCIAL'];
+
+export function skipReason(message, config, matchedAccount, context = {}) {
   const labels = message.labelIds || [];
   if (labels.includes('DRAFT') || labels.includes('SPAM') || labels.includes('TRASH') || labels.includes('CHAT')) {
     return 'label';
@@ -26,12 +63,24 @@ export function skipReason(message, config, matchedAccount) {
   const outside = outsideParties(parties, config);
   if (!outside.length) return 'internal';
 
-  const headers = message.headers || {};
-  if (headers['list-unsubscribe']) return 'newsletter';
-  const precedence = String(headers.precedence || '').toLowerCase();
-  if (['bulk', 'list', 'junk'].includes(precedence)) return 'newsletter';
+  const fromInternal = emailDomain(from.email) === config.internalDomain;
+  const outsideRecipients = outsideParties(recipients, config);
 
   const ooo = looksLikeOutOfOffice(message.subject, message.snippet, '');
+
+  const headers = message.headers || {};
+  // Mail sent to info@ arrives through a Google Group, which stamps every
+  // relayed message with a groups.google.com List-Unsubscribe and
+  // Precedence: list. That is the group relay, not a newsletter.
+  const listUnsub = String(headers['list-unsubscribe'] || '');
+  const viaGoogleGroup = /groups\.google\.com|googlegroups/i.test(listUnsub)
+    || /googlegroups\.com/i.test(String(headers['list-id'] || '') + String(headers['sender'] || ''));
+  if (!ooo && listUnsub && !viaGoogleGroup) return 'newsletter';
+  const precedence = String(headers.precedence || '').toLowerCase();
+  if (!ooo && ['bulk', 'junk'].includes(precedence)) return 'newsletter';
+  if (!ooo && precedence === 'list' && !viaGoogleGroup) return 'newsletter';
+  if (viaGoogleGroup && /formsubmit/i.test(String(from.email || ''))) return 'notification';
+
   const autoSubmitted = String(headers['auto-submitted'] || '').toLowerCase();
   if (!ooo && autoSubmitted && autoSubmitted !== 'no') return 'auto-reply';
   if (!ooo && (headers['x-autoreply'] || headers['x-auto-response-suppress'])) return 'auto-reply';
@@ -41,12 +90,36 @@ export function skipReason(message, config, matchedAccount) {
 
   if (parties.some((p) => isNoReplyAddress(p.email))) return 'noreply';
 
-  if (isVendorParty(from, config) || outside.some((p) => isVendorParty(p, config))) {
+  // Vendor mail is skipped only when the other side of the conversation is
+  // the vendor. A distributor merely cc'd on a prospect thread does not make
+  // the prospect's reply vendor mail.
+  const counterparty = context.party || (fromInternal ? outsideRecipients[0] : from);
+  if (counterparty && isVendorParty(counterparty, config)) return 'vendor';
+  if (fromInternal && outsideRecipients.length && outsideRecipients.every((p) => isVendorParty(p, config))) {
     return 'vendor';
+  }
+  if (!fromInternal && isVendorParty(from, config)) return 'vendor';
+
+  if (!fromInternal && counterparty && isAutomatedParty(counterparty)) return 'notification';
+  if (fromInternal && outsideRecipients.length && outsideRecipients.every((p) => isAutomatedParty(p))) {
+    return 'notification';
+  }
+  if (!fromInternal && labels.some((l) => BULK_CATEGORIES.includes(l)) && !matchedAccount) {
+    return 'notification';
+  }
+  if (!fromInternal && !matchedAccount && AUTOMATED_SUBJECT.test(message.subject || '')) {
+    return 'notification';
+  }
+
+  // Permits, tax-exempt certificates and settlement paperwork are admin, not sales.
+  if (/\b(permits?|tax[- ]exempt|settlement|inspection results)\b/i.test(message.subject || '')) {
+    return 'admin';
   }
 
   if (matchedAccount && matchedAccount.status === 'active') {
-    const blob = `${message.subject || ''} ${message.snippet || ''}`;
+    // Subject only: a sales reply from an active customer often mentions
+    // "invoice" or "your order" in the body (RoHa, Hopkins) and must still log.
+    const blob = ` ${message.subject || ''} `;
     if (includesAny(blob, config.orderKeywords)) return 'customer-order';
   }
 
