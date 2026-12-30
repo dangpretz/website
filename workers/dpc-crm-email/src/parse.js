@@ -130,7 +130,10 @@ export function decodeEntities(text) {
 
 export function ownMessageText(text) {
   let raw = decodeEntities(text).replace(/\r\n/g, '\n');
-  [raw] = raw.split(/\bOn [\s\S]{8,160}?wrote:/i);
+  if (/<[a-z][\s\S]*>/i.test(raw)) {
+    raw = raw.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ');
+  }
+  [raw] = raw.split(/\bOn [\s\S]{8,240}?wrote:/i);
   [raw] = raw.split(/\bSent from my iPhone\b/i);
   const lines = raw.split('\n');
   const kept = [];

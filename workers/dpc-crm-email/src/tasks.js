@@ -170,6 +170,38 @@ export function isAutoReplyComm(comm) {
   return looksLikeOutOfOffice(subject, comm.snippet || '', '');
 }
 
+function accountDomains(state, account) {
+  const domains = new Set();
+  const add = (email) => {
+    const domain = String(email || '').toLowerCase().split('@')[1];
+    if (domain) domains.add(domain);
+  };
+  add(account && account.contactEmail);
+  (state.contacts || []).forEach((contact) => {
+    if (contact.accountId === account.id) add(contact.email);
+  });
+  return domains;
+}
+
+function domainHasLaterReply(state, account, comms) {
+  const outbound = comms.filter((c) => c.direction === 'out');
+  if (!outbound.length) return false;
+  const lastOut = outbound[outbound.length - 1];
+  const domains = accountDomains(state, account);
+  if (!domains.size) return false;
+  const siblingIds = new Set();
+  state.accounts.forEach((other) => {
+    const otherDomains = accountDomains(state, other);
+    if ([...otherDomains].some((d) => domains.has(d))) siblingIds.add(other.id);
+  });
+  return (state.comms || []).some((c) => (
+    siblingIds.has(c.accountId)
+    && c.direction === 'in'
+    && !isAutoReplyComm(c)
+    && String(c.date || '') >= String(lastOut.date || '')
+  ));
+}
+
 export function nudgeActions({ state, config, now = new Date() }) {
   const today = denverCalendarDate(now);
   const nowIso = now.toISOString();
@@ -179,6 +211,8 @@ export function nudgeActions({ state, config, now = new Date() }) {
     if (account.status !== 'prospect') return;
     if (/likely duplicate of/i.test(String(account.notes || ''))) return;
     const all = commsForAccount(state, account.id);
+    if (all.some((c) => c.badEmail === 'true' || /^bad email\b/i.test(String(c.summary || '')))) return;
+    if (domainHasLaterReply(state, account, all)) return;
     // Automatic replies are not a human response, so they don't count.
     const comms = all.filter((c) => (c.direction === 'in' || c.direction === 'out') && !isAutoReplyComm(c));
     if (!comms.length) return;

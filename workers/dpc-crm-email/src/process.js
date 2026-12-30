@@ -30,7 +30,9 @@ import {
 import {
   classifyReplyIntent, intentLogFields, isDeclineText, looksLikeOutOfOffice,
 } from './intent.js';
-import { isBillingMail, isVendorParty, skipReason } from './skip.js';
+import {
+  bouncedRecipient, isBillingMail, isBounceNotice, isVendorParty, skipReason,
+} from './skip.js';
 import { tasksForInboundProspectReply, isAutoReplyComm } from './tasks.js';
 
 const SALES_WORDS = /\b(pretzels?|samples?|sampling|wholesale|concessions?|menu|distributor|sysco|us foods|pricing|price list)\b/i;
@@ -153,6 +155,59 @@ export function processMessage({
     };
   }
 
+  if (isBounceNotice(message)) {
+    const bounced = bouncedRecipient(message);
+    const index = buildMatchIndex(state, config);
+    const hit = bounced ? matchAccount(bounced, index, config) : null;
+    let accountId = hit && hit.accountId;
+    if (hit && hit.via === 'ambiguous-email' && hit.candidates && hit.candidates.length === 1) {
+      [accountId] = hit.candidates;
+    }
+    if (!accountId) {
+      return {
+        skipped: 'bounce', keys, actions: [], message,
+      };
+    }
+    const canonicalName = likelyDuplicateOf(state.accounts.get(accountId));
+    const canonical = canonicalName ? findAccountByName(state, canonicalName) : null;
+    if (canonical) accountId = canonical.id;
+    const rfc = String(message.rfcMessageId || '').toLowerCase();
+    const alreadyOnCrm = (state.comms || []).some((c) => (
+      (c.gmailMessageId && c.gmailMessageId === message.gmailMessageId)
+      || (rfc && c.rfcMessageId && String(c.rfcMessageId).toLowerCase() === rfc)
+    ));
+    if (alreadyOnCrm) {
+      return {
+        skipped: 'already-logged', keys, actions: [], message,
+      };
+    }
+    return {
+      skipped: null,
+      keys,
+      message,
+      matchVia: 'bounce',
+      actions: [{
+        action: 'log_comm',
+        id: genId(),
+        accountId,
+        type: 'email',
+        date: denverCalendarDate(message.internalDate),
+        summary: 'bad email',
+        subject: message.subject || '',
+        snippet: snippet200(`bad email ${bounced}`),
+        direction: 'in',
+        gmailMessageId: message.gmailMessageId,
+        rfcMessageId: String(message.rfcMessageId || '').toLowerCase(),
+        gmailThreadId: message.gmailThreadId,
+        mailbox,
+        auto: 'true',
+        badEmail: 'true',
+        repId: config.repId,
+        timeStamp: now.toISOString(),
+      }],
+    };
+  }
+
   const { direction, parties: rawParties, forwarded } = counterparties(message, config);
   const internalHandoff = Boolean(forwarded);
   // Distributors cc'd on a prospect thread are not the prospect.
@@ -259,7 +314,10 @@ export function processMessage({
   const ownNow = ownMessageText(message.bodyText || message.snippet || '');
   const shortAck = /^(awesome,?\s*)?(thanks|thank you)([!,. ].*)?$/i.test(ownNow)
     || /^(ok|okay)[,!. ].{0,80}$/i.test(ownNow);
-  if (isBillingMail(message) && !(shortAck && match && match.via === 'thread')) {
+  const threadReply = match && match.via === 'thread';
+  const timingReply = /\b(sooner|earliest|schedule|get them|timing)\b/i.test(ownNow)
+    && !/\b(still open|amount due|pay link|invoice)\b/i.test(ownNow);
+  if (isBillingMail(message) && !((shortAck || timingReply) && threadReply)) {
     return {
       skipped: 'billing', keys, actions: [], message,
     };

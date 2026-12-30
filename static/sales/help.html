@@ -94,7 +94,8 @@ h2{font-size:18px;margin:0 0 8px}
     <ol>
       <li>When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link.</li>
       <li>Mail matches an existing account by the contact email, or by another address saved in the account notes or earlier messages. A shared company domain alone does not pick the account.</li>
-      <li>Once a thread is logged to an account, later messages in that thread stay on the account it first logged to. A short reply on that thread still logs and does not create a task.</li>
+      <li>Once a thread is logged to an account, later messages in that thread stay on the account it first logged to. A short reply about timing or delivery still logs and does not create a task.</li>
+      <li>If outreach bounces, the account gets a bad email note and is not nudged. A reply on another account with the same email domain also stops the nudge.</li>
       <li>If one contact belongs to two different venues, the CRM uses the thread or the venue name. If it still cannot tell, it logs the email on both. An address on more than two accounts, or on accounts that look like duplicates, is skipped unless the thread or venue name picks one.</li>
       <li>Pure invoice and payment notices are not logged. A human reply about an order, delivery date, product, Sysco, or pickup still logs, even when the thread subject mentions an invoice.</li>
       <li>A duplicate account never receives a log, task, or nudge. The email goes to the main account. A location name redirects the email only when the sender is that duplicate or a shared address, and only from the sender’s own new text.</li>
@@ -153,7 +154,7 @@ h2{font-size:18px;margin:0 0 8px}
 
   <section>
     <h2>What’s new tour</h2>
-    <p>The tour opens once per CRM version. This page covers v1.22, including thread accounts, invoice mail, and declines. Tap ? Help in the sidebar to open the tour again.</p>
+    <p>The tour opens once per CRM version. This page covers v1.23, including bounced email and shared-domain replies. Tap ? Help in the sidebar to open the tour again.</p>
   </section>
 </main>
 </body>

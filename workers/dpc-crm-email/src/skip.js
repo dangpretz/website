@@ -55,6 +55,22 @@ const INVOICE_SUBJECT = /\binvoices?\s*#?\s*\d+/i;
 const SALES_CHECKIN = /\b(checking in|need anything|this week|shop|order|pickup|sysco|boxes?|cases?)\b/i;
 const PAYMENT_ONLY = /\b(ach|remittance|remit|paid|pay link|payment|amex|charged|send me (a |another )?link|already paid)\b/i;
 
+export function isBounceNotice(message) {
+  const from = normalizeEmail(message && message.from && message.from.email);
+  const local = from.split('@')[0] || '';
+  const subject = String((message && message.subject) || '');
+  const blob = `${subject} ${(message && message.snippet) || ''} ${(message && message.bodyText) || ''}`;
+  if (/^(mailer-daemon|postmaster)$/i.test(local)) return true;
+  return /\b(delivery status notification|undeliverable|address not found|delivery incomplete|message blocked)\b/i.test(blob);
+}
+
+export function bouncedRecipient(message) {
+  const blob = `${(message && message.snippet) || ''}\n${(message && message.bodyText) || ''}`;
+  const hit = blob.match(/(?:to|recipient)\s+([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i)
+    || blob.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return hit ? normalizeEmail(hit[1] || hit[0]) : '';
+}
+
 export function isBillingMail(message) {
   const from = normalizeEmail(message && message.from && message.from.email);
   const domain = from.split('@')[1] || '';

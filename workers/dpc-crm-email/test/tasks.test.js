@@ -263,6 +263,45 @@ describe('auto tasks', () => {
     assert.equal(nudges.length, 0);
   });
 
+  it('does not nudge an account whose outreach bounced', () => {
+    const state = replayCrm([
+      {
+        action: 'create_account', id: 'acct-bounce', name: 'Prost Fixture', status: 'prospect', contactEmail: 'info@bounce.example', repId: '4569',
+      },
+      {
+        action: 'log_comm', id: 'c-out', accountId: 'acct-bounce', type: 'email', date: '2026-12-20', direction: 'out', subject: 'Pretzels',
+      },
+      {
+        action: 'log_comm', id: 'c-bad', accountId: 'acct-bounce', type: 'email', date: '2026-12-21', direction: 'in', summary: 'bad email', badEmail: 'true',
+      },
+    ]);
+    const nudges = nudgeActions({
+      state, config, now: new Date('2026-12-28T18:00:00Z'),
+    });
+    assert.equal(nudges.length, 0);
+  });
+
+  it('does not nudge when a reply landed on another account with the same domain', () => {
+    const state = replayCrm([
+      {
+        action: 'create_account', id: 'acct-tf', name: 'TF Fixture', status: 'prospect', contactEmail: 'britt@sharedbrew.example', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-templin', name: 'Templin Fixture', status: 'active', contactEmail: 'jamie@sharedbrew.example', repId: '4569',
+      },
+      {
+        action: 'log_comm', id: 'c-out', accountId: 'acct-tf', type: 'email', date: '2026-12-10', direction: 'out', subject: 'Pretzels',
+      },
+      {
+        action: 'log_comm', id: 'c-in', accountId: 'acct-templin', type: 'email', date: '2026-12-11', direction: 'in', subject: 'Re: Pretzels', snippet: 'That works for me',
+      },
+    ]);
+    const nudges = nudgeActions({
+      state, config, now: new Date('2026-12-28T18:00:00Z'),
+    });
+    assert.equal(nudges.some((n) => n.accountId === 'acct-tf'), false);
+  });
+
   it('does not nudge when the account already has an open FU task', () => {
     const state = replayCrm([
       {

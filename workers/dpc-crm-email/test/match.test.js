@@ -783,4 +783,53 @@ describe('matching', () => {
     });
     assert.equal(invoices.skipped, 'billing');
   });
+
+  it('logs a timing reply on an invoice thread and flags a bounce as bad email', () => {
+    const highland = replayCrm([
+      {
+        action: 'create_account', id: 'acct-high', name: 'Highland Shop', status: 'prospect', contactEmail: 'buyer@highland.example', repId: '4569',
+      },
+      {
+        action: 'log_comm', id: 'c-high', accountId: 'acct-high', type: 'email', date: '2026-12-03', direction: 'in', subject: 'Re: invoices', gmailThreadId: 't-high',
+      },
+    ]);
+    const timing = processMessage({
+      raw: gmailRaw({
+        id: 'timing',
+        threadId: 't-high',
+        from: 'Buyer <buyer@highland.example>',
+        subject: 'Re: Dangerous Pretzel invoices #1385 and #1387 (paid)',
+        snippet: 'If we can get them sooner that would be awesome.',
+        body: 'If we can get them sooner that would be awesome.',
+      }),
+      mailbox: 'drew@dangerouspretzel.com',
+      state: highland,
+      config,
+    });
+    assert.equal(timing.skipped, null);
+    assert.equal(timing.actions.find((a) => a.action === 'log_comm').accountId, 'acct-high');
+
+    const bounceState = replayCrm([
+      {
+        action: 'create_account', id: 'acct-bounce', name: 'Bounce Shop', status: 'prospect', contactEmail: 'info@bounce.example', repId: '4569',
+      },
+    ]);
+    const bounce = processMessage({
+      raw: gmailRaw({
+        id: 'bounce',
+        from: 'Mail Delivery Subsystem <mailer-daemon@google.com>',
+        to: 'drew@dangerouspretzel.com',
+        subject: 'Delivery Status Notification (Failure)',
+        snippet: 'Your message to info@bounce.example has been blocked.',
+        body: 'Your message to info@bounce.example has been blocked.',
+      }),
+      mailbox: 'drew@dangerouspretzel.com',
+      state: bounceState,
+      config,
+    });
+    assert.equal(bounce.skipped, null);
+    const flag = bounce.actions.find((a) => a.action === 'log_comm');
+    assert.equal(flag.accountId, 'acct-bounce');
+    assert.equal(flag.summary, 'bad email');
+  });
 });
