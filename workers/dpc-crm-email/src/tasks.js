@@ -1,6 +1,5 @@
-import { DEFAULT_FREEMAIL_DOMAINS, DEFAULT_SHARED_DOMAINS } from './config.js';
+import { DEFAULT_FREEMAIL_DOMAINS, DEFAULT_SHARED_DOMAINS, SAMPLE_KEYWORDS } from './config.js';
 import { likelyDuplicateOf } from './match.js';
-import { SAMPLE_KEYWORDS } from './config.js';
 import {
   addBusinessDays, businessDaysBetween, denverCalendarDate, nextBusinessDay,
 } from './dates.js';
@@ -213,7 +212,9 @@ function domainHasLaterReply(state, account, comms, config) {
   const outbound = comms.filter((c) => c.direction === 'out');
   if (!outbound.length) return false;
   const lastOut = outbound[outbound.length - 1];
-  const domains = new Set([...accountDomains(state, account)].filter((d) => isLinkableDomain(d, config)));
+  const domains = new Set(
+    [...accountDomains(state, account)].filter((d) => isLinkableDomain(d, config)),
+  );
   if (!domains.size) return false;
   const siblingIds = new Set();
   state.accounts.forEach((other) => {

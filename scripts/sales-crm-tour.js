@@ -37,7 +37,7 @@ export const TOUR_STEPS = [
   },
   {
     title: 'Auto-logged email',
-    body: 'When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link. Later messages in the same thread stay on the account that thread first logged to. A short reply about timing still logs. A bounce is logged as bad email, and that account is not nudged. Invoice and payment mail does not get a nudge. Older notes that only have a summary still show.',
+    body: 'When Gmail sync is on, sent and received mail shows on the account with an Auto badge, direction, subject, and a Gmail link. Later messages in the same thread stay on the account that thread first logged to. A short reply about timing still logs. A bounce is logged as bad email, and that account is not nudged. A reply on a likely duplicate account also stops the nudge. A shared domain such as Gmail or Sodexo does not. Invoice and payment mail does not get a nudge. Older notes that only have a summary still show.',
   },
   {
     title: 'Reply suggestions and templates',
