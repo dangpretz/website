@@ -119,8 +119,20 @@ export function parseForwardedOriginal(body) {
 }
 
 // The sender's new text only: drop quoted history and the signature block.
+export function decodeEntities(text) {
+  return String(text || '')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
 export function ownMessageText(text) {
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  let raw = decodeEntities(text).replace(/\r\n/g, '\n');
+  [raw] = raw.split(/\bOn [\s\S]{8,160}?wrote:/i);
+  [raw] = raw.split(/\bSent from my iPhone\b/i);
+  const lines = raw.split('\n');
   const kept = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];

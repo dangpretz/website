@@ -4,11 +4,6 @@ import {
 } from './parse.js';
 import { outsideParties } from './match.js';
 
-function includesAny(haystack, needles) {
-  const text = ` ${String(haystack || '').toLowerCase()} `;
-  return (needles || []).some((n) => n && text.includes(String(n).toLowerCase()));
-}
-
 function domainMatches(domain, list) {
   const d = String(domain || '').toLowerCase();
   return (list || []).some((entry) => d === entry || d.endsWith(`.${entry}`));
@@ -53,9 +48,12 @@ export function isAutomatedParty(party) {
 
 const BULK_CATEGORIES = ['CATEGORY_UPDATES', 'CATEGORY_PROMOTIONS', 'CATEGORY_FORUMS', 'CATEGORY_SOCIAL'];
 
-const BILLING_OWN = /\b(invoice|invoices|payment receipt|payment notice|payment confirmation|payment received|credit[\s-]?card|statement|amount due|paid in full|thank you for (your )?payment)\b/i;
-const SALES_OWN = /\b(orders?|ordering|delivery|deliver|pickup|pick[\s-]?up|sysco|products?|cases?|boxes?|bags?|plain|garlic|parm|pretzels?|samples?|pricing)\b/i;
+const SALES_OWN = /\b(orders?|ordering|pickup|pick[\s-]?up|sysco|cases?|boxes?|bags?|garlic|parm|samples?|pricing|schedule)\b/i;
 const BILLING_SENDER = /(^|\.)(quickbooks\.com|intuit\.com|squareup\.com|square\.com|paypal\.com|stripe\.com)$/i;
+const INVOICE_SUBJECT = /\binvoices?\s*#?\s*\d+/i;
+
+const SALES_CHECKIN = /\b(checking in|need anything|this week|shop|order|pickup|sysco|boxes?|cases?)\b/i;
+const PAYMENT_ONLY = /\b(ach|remittance|remit|paid|pay link|payment|amex|charged|send me (a |another )?link|already paid)\b/i;
 
 export function isBillingMail(message) {
   const from = normalizeEmail(message && message.from && message.from.email);
@@ -64,13 +62,18 @@ export function isBillingMail(message) {
   const own = ownMessageText(
     (message && message.bodyText) || (message && message.snippet) || '',
   );
-  // A human reply in an invoice thread is sales when its own new text is
-  // about an order, delivery, product, Sysco, or pickup.
-  if (SALES_OWN.test(own)) return false;
-  if (BILLING_OWN.test(own)) return true;
   const subject = String((message && message.subject) || '');
-  const reply = /^\s*(re|fw|fwd)\s*:/i.test(subject);
-  if (!own && !reply && BILLING_OWN.test(subject)) return true;
+  const invoiceNotice = INVOICE_SUBJECT.test(subject)
+    || /\b(attached (is|are) the invoices?|here'?s the invoice|invoices? for)\b/i.test(own);
+  // A sales check-in or order reply still logs, even if it mentions an invoice.
+  if (SALES_OWN.test(own) || SALES_CHECKIN.test(own)) return false;
+  if (invoiceNotice) return true;
+  if (PAYMENT_ONLY.test(own) && !SALES_OWN.test(own)) return true;
+  if (/\b(heads up on credit card|payment request|quick check on invoice)\b/i.test(subject)
+    && !SALES_OWN.test(own)
+    && !/\b(2:00|kitchen|come to|boxes?|pickup|order)\b/i.test(own)) {
+    return true;
+  }
   return false;
 }
 
@@ -148,16 +151,6 @@ export function skipReason(message, config, matchedAccount, context = {}) {
   // Permits, tax-exempt certificates and settlement paperwork are admin, not sales.
   if (/\b(permits?|tax[- ]exempt|settlement|inspection results)\b/i.test(message.subject || '')) {
     return 'admin';
-  }
-
-  if (matchedAccount && matchedAccount.status === 'active') {
-    // Pure invoice notices stay skipped. A human order, delivery, or pickup
-    // reply still logs, even when the thread subject mentions an invoice.
-    const own = ownMessageText(message.bodyText || message.snippet || '');
-    const subject = String(message.subject || '');
-    if (!SALES_OWN.test(own) && includesAny(` ${subject} `, ['invoice', 'statement', 'receipt', 'payment'])) {
-      return 'customer-order';
-    }
   }
 
   return null;

@@ -7,6 +7,7 @@ import {
   subjectMentionsKnownAccount,
   domainUsedByAnyAccount,
   outsideParties,
+  emailIsSharedOrDuplicate,
   findAccountByName,
   likelyDuplicateOf,
   namedAccountInText,
@@ -20,6 +21,7 @@ import {
   headerMap,
   looksLikeForward,
   normalizeEmail,
+  ownMessageText,
   parseAddress,
   parseAddressList,
   parseForwardedOriginal,
@@ -212,21 +214,40 @@ export function processMessage({
     }
   }
 
-  if (match && match.accountId) {
+  // Thread stickiness wins. A name redirect is allowed only before the
+  // thread has a log, and only when the sender is a duplicate or shared address.
+  if (match && match.accountId && match.via !== 'thread') {
+    const sender = normalizeEmail((party && party.email) || (message.from && message.from.email));
     const matched = state.accounts.get(match.accountId);
-    const named = namedAccountInText(
-      state,
-      `${message.subject || ''} ${message.snippet || ''} ${message.bodyText || ''}`,
-      match.accountId,
-    );
+    const own = ownMessageText(message.bodyText || message.snippet || '');
+    const named = emailIsSharedOrDuplicate(state, sender)
+      ? namedAccountInText(state, `${message.subject || ''} ${own}`, match.accountId)
+      : null;
     const canonicalName = likelyDuplicateOf(matched);
     const canonical = canonicalName ? findAccountByName(state, canonicalName) : null;
-    if (named && (canonical || likelyDuplicateOf(named) || (matched && /twisted sugar/i.test(matched.name || '')))) {
+    if (named && !likelyDuplicateOf(named)) {
       match = { accountId: named.id, via: 'duplicate-named' };
       alsoAccountIds = [];
     } else if (canonical) {
       match = { accountId: canonical.id, via: 'duplicate-canonical' };
       alsoAccountIds = [];
+    }
+  } else if (match && match.accountId) {
+    const matched = state.accounts.get(match.accountId);
+    const canonicalName = likelyDuplicateOf(matched);
+    const canonical = canonicalName ? findAccountByName(state, canonicalName) : null;
+    if (canonical) {
+      match = { accountId: canonical.id, via: 'duplicate-canonical' };
+      alsoAccountIds = alsoAccountIds
+        .map((id) => {
+          const acct = state.accounts.get(id);
+          const name = likelyDuplicateOf(acct);
+          const canon = name ? findAccountByName(state, name) : null;
+          return canon ? canon.id : id;
+        })
+        .filter((id, i, all) => (
+          all.indexOf(id) === i && !likelyDuplicateOf(state.accounts.get(id))
+        ));
     }
   }
 
@@ -235,7 +256,10 @@ export function processMessage({
     ...message,
     from: party || message.from,
   };
-  if (isBillingMail(message)) {
+  const ownNow = ownMessageText(message.bodyText || message.snippet || '');
+  const shortAck = /^(awesome,?\s*)?(thanks|thank you)([!,. ].*)?$/i.test(ownNow)
+    || /^(ok|okay)[,!. ].{0,80}$/i.test(ownNow);
+  if (isBillingMail(message) && !(shortAck && match && match.via === 'thread')) {
     return {
       skipped: 'billing', keys, actions: [], message,
     };
@@ -398,7 +422,10 @@ export function processMessage({
     const liveAccount = nextState.accounts.get(id);
     const logged = actions.find((a) => a.action === 'log_comm' && a.accountId === id) || comm;
     // Billing threads and automatic replies are not prospect replies.
-    if (!declined && !isAutoReplyComm(logged)) {
+    const ackText = ownMessageText(message.bodyText || message.snippet || '');
+    const ackOnly = /^(awesome,?\s*)?(thanks|thank you)([!,. ].*)?$/i.test(ackText)
+      || /^(ok|okay)[,!. ].{0,80}$/i.test(ackText);
+    if (!declined && !ackOnly && !isAutoReplyComm(logged)) {
       tasksForInboundProspectReply({
         state: nextState,
         account: liveAccount,

@@ -717,4 +717,70 @@ describe('matching', () => {
       assert.equal(result.actions.some((a) => a.action === 'create_task'), false, name);
     });
   });
+
+  it('does not redirect on a venue name buried in another word or in quoted history', () => {
+    const state2 = replayCrm([
+      {
+        action: 'create_account', id: 'acct-lab', name: 'The Lab', status: 'active', contactEmail: 'lab@example.com', repId: '4569',
+      },
+      {
+        action: 'create_account', id: 'acct-sara', name: 'Twisted Sugar - Saratoga Springs', status: 'prospect', contactEmail: 'sara@twistedsugar.example', repId: '4569',
+      },
+    ]);
+    const result = processMessage({
+      raw: gmailRaw({
+        from: 'Kelsey <sara@twistedsugar.example>',
+        subject: 'Re: How are the twists doing?',
+        snippet: 'They are selling well.',
+        body: 'They are selling well.\n\nOn Mon, Drew wrote:\n> pretzels are available now',
+      }),
+      mailbox: 'drew@dangerouspretzel.com',
+      state: state2,
+      config,
+    });
+    assert.equal(result.skipped, null);
+    assert.equal(result.actions.find((a) => a.action === 'log_comm').accountId, 'acct-sara');
+  });
+
+  it('logs a short thread reply and skips a plural invoice notice', () => {
+    const herriman = replayCrm([
+      {
+        action: 'create_account', id: 'acct-her', name: 'Herriman Shop', status: 'prospect', contactEmail: 'shop@herriman.example', repId: '4569',
+      },
+      {
+        action: 'log_comm', id: 'c-her', accountId: 'acct-her', type: 'email', date: '2026-12-22', direction: 'out', subject: 'Sysco availability', gmailThreadId: 't-her',
+      },
+    ]);
+    const ack = processMessage({
+      raw: gmailRaw({
+        id: 'ack',
+        threadId: 't-her',
+        from: 'Shop <shop@herriman.example>',
+        subject: 'Re: Dangerous Pretzel invoice #1422',
+        snippet: 'Awesome, thanks for letting me know!',
+        body: 'Awesome, thanks for letting me know!\n\nOn Wed, Drew wrote:\n> Sysco confirmed',
+      }),
+      mailbox: 'drew@dangerouspretzel.com',
+      state: herriman,
+      config,
+    });
+    assert.equal(ack.skipped, null);
+    assert.equal(ack.actions.find((a) => a.action === 'log_comm').accountId, 'acct-her');
+    assert.equal(ack.actions.some((a) => a.action === 'create_task'), false);
+
+    const invoices = processMessage({
+      raw: gmailRaw({
+        id: 'invs',
+        from: 'Drew Sparks <drew@dangerouspretzel.com>',
+        to: 'shop@herriman.example',
+        subject: 'Dangerous Pretzel invoices #1421 and #1428',
+        snippet: 'Attached are the December invoices.',
+        body: 'Hi, attached are the December invoices for the stores.',
+      }),
+      mailbox: 'drew@dangerouspretzel.com',
+      state: herriman,
+      config,
+    });
+    assert.equal(invoices.skipped, 'billing');
+  });
 });

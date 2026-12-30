@@ -49,12 +49,18 @@ describe('skip rules', () => {
   });
 
   it('skips order and invoice mail for existing customers', () => {
-    const account = state.accounts.get('acct-gmail');
-    assert.equal(reasonFor({
-      from: 'Paxton Pub <paxtonpub@gmail.com>',
-      subject: 'Invoice 1842',
-      snippet: 'Invoice 1842 is attached. Amount due Friday.',
-    }, account), 'customer-order');
+    const result = processMessage({
+      raw: gmailRaw({
+        from: 'Paxton Pub <paxtonpub@gmail.com>',
+        subject: 'Invoice #1842',
+        snippet: 'Attached is the invoice for your delivery.',
+        body: 'Attached is the invoice for your delivery.',
+      }),
+      mailbox: 'emery@dangerouspretzel.com',
+      state,
+      config,
+    });
+    assert.equal(result.skipped, 'billing');
   });
 
   it('does not skip a prospect pricing email', () => {

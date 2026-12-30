@@ -292,19 +292,52 @@ export function findAccountByName(state, name) {
   return found;
 }
 
+function wholeWord(blob, phrase) {
+  const escaped = String(phrase || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!escaped) return false;
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(blob);
+}
+
 export function namedAccountInText(state, text, exceptId) {
   const blob = String(text || '').toLowerCase();
   const hits = [];
   state.accounts.forEach((account) => {
     if (account.id === exceptId) return;
-    const name = String(account.name || '').toLowerCase().replace(/^the\s+/, '');
-    if (name && blob.includes(name)) hits.push(account);
+    const name = String(account.name || '').toLowerCase().replace(/^the\s+/, '').trim();
+    if (name && wholeWord(blob, name)) hits.push(account);
     else {
       const tail = name.split(/\s+-\s+/).pop();
-      if (tail && tail.length >= 6 && blob.includes(tail)) hits.push(account);
+      if (tail && tail.length >= 6 && wholeWord(blob, tail)) hits.push(account);
     }
   });
   return hits.length === 1 ? hits[0] : null;
+}
+
+export function accountOwnsEmail(state, accountId, email) {
+  const key = String(email || '').toLowerCase();
+  if (!key || !accountId) return false;
+  const account = state.accounts.get(accountId);
+  if (account && String(account.contactEmail || '').toLowerCase().includes(key)) return true;
+  return (state.contacts || []).some((c) => (
+    c.accountId === accountId && String(c.email || '').toLowerCase().includes(key)
+  ));
+}
+
+export function emailIsSharedOrDuplicate(state, email) {
+  const key = String(email || '').toLowerCase();
+  if (!key) return false;
+  const owners = new Set();
+  state.accounts.forEach((account) => {
+    if (String(account.contactEmail || '').toLowerCase().includes(key)) owners.add(account.id);
+    if (likelyDuplicateOf(account) && String(account.contactEmail || '').toLowerCase().includes(key)) {
+      owners.add(account.id);
+    }
+  });
+  (state.contacts || []).forEach((contact) => {
+    if (String(contact.email || '').toLowerCase().includes(key)) owners.add(contact.accountId);
+  });
+  if (owners.size > 1) return true;
+  return [...owners].some((id) => likelyDuplicateOf(state.accounts.get(id)));
 }
 
 export function sharedAddressMayFanOut(state, accountIds) {

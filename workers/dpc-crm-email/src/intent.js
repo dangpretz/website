@@ -171,7 +171,7 @@ export function looksLikeOutOfOffice(subject, snippet, body, headers = {}) {
 
 export function isDeclineText(subject, snippet, body) {
   const own = ownMessageText(`${subject || ''}\n${snippet || ''}\n${body || ''}`);
-  return /\b(not interested|we'?ll pass|we will pass|no thanks|no thank you|not at this time|already have a vendor)\b/i.test(own);
+  return /\b(not interested|we'?ll pass|we will pass|we'?ll have to pass|have to pass|no thanks|no thank you|not a fit|not at this time|already have a vendor|already have pretzels|going to hold off|hold off|don'?t have the space|do not have the space|not something we|decided to go|we'?re all set|we are all set|not opting|quit serving|will not be operating|do not have the correct|don'?t order|do not order|aren'?t doing|are not interested)\b/i.test(own);
 }
 
 export function classifyReplyIntent({
