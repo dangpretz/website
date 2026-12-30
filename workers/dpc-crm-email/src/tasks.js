@@ -1,3 +1,5 @@
+import { DEFAULT_FREEMAIL_DOMAINS, DEFAULT_SHARED_DOMAINS } from './config.js';
+import { likelyDuplicateOf } from './match.js';
 import { SAMPLE_KEYWORDS } from './config.js';
 import {
   addBusinessDays, businessDaysBetween, denverCalendarDate, nextBusinessDay,
@@ -183,17 +185,46 @@ function accountDomains(state, account) {
   return domains;
 }
 
-function domainHasLaterReply(state, account, comms) {
+// Freemail and shared operator domains (Sodexo, Aramark, Levy, ...) say
+// nothing about which business replied, so they never link accounts.
+function isLinkableDomain(domain, config) {
+  const d = String(domain || '').toLowerCase();
+  if (!d) return false;
+  const freemail = (config && config.freemailDomains) || DEFAULT_FREEMAIL_DOMAINS;
+  const shared = (config && config.sharedDomains) || DEFAULT_SHARED_DOMAINS;
+  if (freemail.includes(d) || shared.includes(d)) return false;
+  if (/\.edu$/i.test(d)) return false;
+  return true;
+}
+
+function normalizedName(name) {
+  return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+// Two accounts are the same business when one is noted as a likely duplicate
+// of the other (e.g. TF Brewing -> Templin Family Brewing).
+function duplicateLinked(a, b) {
+  const aOf = normalizedName(likelyDuplicateOf(a));
+  const bOf = normalizedName(likelyDuplicateOf(b));
+  return (aOf && aOf === normalizedName(b.name)) || (bOf && bOf === normalizedName(a.name));
+}
+
+function domainHasLaterReply(state, account, comms, config) {
   const outbound = comms.filter((c) => c.direction === 'out');
   if (!outbound.length) return false;
   const lastOut = outbound[outbound.length - 1];
-  const domains = accountDomains(state, account);
+  const domains = new Set([...accountDomains(state, account)].filter((d) => isLinkableDomain(d, config)));
   if (!domains.size) return false;
   const siblingIds = new Set();
   state.accounts.forEach((other) => {
+    if (other.id === account.id) return;
+    // Only a duplicate of this account counts as the same business. Other
+    // stores of a franchise or venues of one district are separate accounts.
+    if (!duplicateLinked(account, other)) return;
     const otherDomains = accountDomains(state, other);
     if ([...otherDomains].some((d) => domains.has(d))) siblingIds.add(other.id);
   });
+  if (!siblingIds.size) return false;
   return (state.comms || []).some((c) => (
     siblingIds.has(c.accountId)
     && c.direction === 'in'
@@ -212,7 +243,7 @@ export function nudgeActions({ state, config, now = new Date() }) {
     if (/likely duplicate of/i.test(String(account.notes || ''))) return;
     const all = commsForAccount(state, account.id);
     if (all.some((c) => c.badEmail === 'true' || /^bad email\b/i.test(String(c.summary || '')))) return;
-    if (domainHasLaterReply(state, account, all)) return;
+    if (domainHasLaterReply(state, account, all, config)) return;
     // Automatic replies are not a human response, so they don't count.
     const comms = all.filter((c) => (c.direction === 'in' || c.direction === 'out') && !isAutoReplyComm(c));
     if (!comms.length) return;

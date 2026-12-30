@@ -133,7 +133,10 @@ export function ownMessageText(text) {
   if (/<[a-z][\s\S]*>/i.test(raw)) {
     raw = raw.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ');
   }
-  [raw] = raw.split(/\bOn [\s\S]{8,240}?wrote:/i);
+  // Only a quote header that starts its own line ends the sender's text.
+  // A plain "\bOn" also matches the word "on" mid-sentence ("still open on
+  // our side"), which cut off invoice emails before "already paid".
+  [raw] = raw.split(/(?:^|\n)[ \t]*On [\s\S]{8,240}?wrote:/i);
   [raw] = raw.split(/\bSent from my iPhone\b/i);
   const lines = raw.split('\n');
   const kept = [];

@@ -74,3 +74,26 @@ describe('skip rules', () => {
     assert.equal(result.actions.some((a) => a.action === 'log_comm'), true);
   });
 });
+
+describe('own message text', () => {
+  it('does not cut the sender text at the word "on" before a quoted reply', async () => {
+    const { ownMessageText } = await import('../src/parse.js');
+    const body = [
+      'Hi Jen,',
+      '',
+      'One more I should have included yesterday: Centerville #1345 for $228.00 (the 11/9 twists, due 11/30) is still open on our side too.',
+      '',
+      "If it's already in your next batch or already paid, no worries, just let me know.",
+      '',
+      'Thanks,',
+      'Drew',
+      '',
+      'On Mon, Dec 14, 2026 at 3:08 PM Drew Sparks <drew@dangerouspretzel.com> wrote:',
+      '',
+      '> Hi Jen,',
+    ].join('\n');
+    const own = ownMessageText(body);
+    assert.match(own, /already paid/);
+    assert.doesNotMatch(own, /Cottonwood/);
+  });
+});
