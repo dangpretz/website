@@ -1,0 +1,42 @@
+name = "dpc-crm-email"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+# Same-account workers.dev fetch (dpc-log) returns CF error 1042 without this.
+compatibility_flags = ["global_fetch_strictly_public"]
+account_id = "f399e3bcd5ea1501830d0ad1d35d9da3"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+# Always-on incremental sync. First run stores each mailbox historyId and
+# does not import older mail. A separate backfill script is optional.
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+# Dry-run stays ON until the owner sets both flags for live CRM writes.
+LOG_ONLY = "true"
+CRM_WRITES_ENABLED = "false"
+DPC_LOG_URL = "https://dpc-log.drew-f39.workers.dev"
+SALES_CRM_PATH = "/dangpretz/sales-crm"
+MAILBOXES = "emery@dangerouspretzel.com,drew@dangerouspretzel.com"
+INTERNAL_DOMAIN = "dangerouspretzel.com"
+OWNER_EMAIL = "drew@dangerouspretzel.com"
+REP_EMAIL = "emery@dangerouspretzel.com"
+REP_ID = "4569"
+RESYNC_DAYS = "7"
+MAX_MESSAGES_PER_MAILBOX = "40"
+HEALTH_STALE_MINUTES = "30"
+# Optional comma-separated overrides. Empty uses the defaults in src/config.js.
+SKIP_FREEMAIL_DOMAINS = ""
+SKIP_SHARED_DOMAINS = ""
+SKIP_VENDOR_DOMAINS = ""
+SKIP_VENDOR_NAMES = ""
+CUSTOMER_ORDER_KEYWORDS = ""
+
+# Create with: npx wrangler kv namespace create CRM_EMAIL_STATE
+# then paste the id here before the first deploy.
+[[kv_namespaces]]
+binding = "CRM_EMAIL_STATE"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
