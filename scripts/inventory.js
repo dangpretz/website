@@ -57,8 +57,6 @@ export const DOUGH_AGE_FAIL_DAYS = 4; // red banner — bake or discard. Dough i
 export const CLOSED_DAYS = [
   '2026-12-24', // Christmas Eve
   '2026-12-25', // Christmas Day
-  // New Year's Eve is likely closed. Delete this one line to open the day.
-  '2026-12-31',
   '2027-01-01', // New Year's Day
 ];
 
