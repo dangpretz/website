@@ -54,7 +54,7 @@ function ranchOrder(date, customer = "Thieve's Guild") {
 
 describe('CLOSED_DAYS', () => {
   it('lists each closure once as a full ISO date', () => {
-    assert.deepEqual(CLOSED_DAYS, ['2026-12-24', '2026-12-25', '2026-12-31', '2027-01-01']);
+    assert.deepEqual(CLOSED_DAYS, ['2026-12-24', '2026-12-25', '2027-01-01']);
     CLOSED_DAYS.forEach((day) => {
       assert.match(day, /^\d{4}-\d{2}-\d{2}$/);
       assert.equal(isClosedDay(day), true);
@@ -62,7 +62,8 @@ describe('CLOSED_DAYS', () => {
     assert.equal(isClosedDay('2026-12-23'), false);
     assert.equal(isClosedDay('2026-12-26'), false);
     assert.equal(isClosedDay('2026-12-30'), false);
-    assert.equal(isClosedDay('2026-12-31'), true);
+    assert.equal(isClosedDay('2026-12-31'), false);
+    assert.equal(isClosedDay('2027-01-01'), true);
     assert.equal(isClosedDay('2027-01-02'), false);
   });
 });

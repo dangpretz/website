@@ -592,15 +592,15 @@ describe('split rows in the scheduler', () => {
 });
 
 describe('closed days and page wiring', () => {
-  it('does not bake on 12/31', () => {
-    assert.equal(isClosedDay('2026-12-31'), true);
+  it('does not bake on New Year\'s Day', () => {
+    assert.equal(isClosedDay('2026-12-31'), false);
+    assert.equal(isClosedDay('2027-01-01'), true);
     const day = bakeDateForLot({
       shapeDate: '2026-12-26',
       deliveryDate: '2027-01-02',
       today: TODAY,
     });
     assert.equal(day, '2026-12-30');
-    assert.notEqual(day, '2026-12-31');
     assert.notEqual(day, '2027-01-01');
   });
 
